@@ -202,6 +202,19 @@ func TestDecoder_RejectsHostileHeaderMapCount(t *testing.T) {
 	assert.Contains(t, err.Error(), "MaxMapAllocSize")
 }
 
+func TestDecoder_RejectsBadMagicBeforeHeaderMap(t *testing.T) {
+	// Input that is not a container file must fail on the magic before the metadata map is decoded, whatever entry count it claims.
+	// The cap is set so that a regression fails on the cap error instead of exhausting memory.
+	var hostile bytes.Buffer
+	hostile.WriteString("Obj\x02")
+	writeZigZagLong(&hostile, 1<<30)
+
+	cfg := avro.Config{MaxMapAllocSize: 1 << 20}.Freeze()
+	_, err := ocf.NewDecoder(bytes.NewReader(hostile.Bytes()), ocf.WithDecoderConfig(cfg))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid avro file")
+}
+
 // Run with -race: pins that a *zstd.Decoder shared via WithZStandardDecoder is safe under concurrent OCF decoders.
 // Regression guard for the old `defer decoder.Reset(nil)`, whose concurrent Reset(nil) calls raced on the shared decoder's state.
 func TestSharedZstdDecoder_Concurrent(t *testing.T) {
