@@ -286,20 +286,13 @@ go install github.com/iskorotkov/avro/v2/cmd/avrogen@<version>
 ```
 
 As a prebuilt binary, without a Go toolchain (for example in CI). Releases after v2.35.0 have an archive for each tool
-named `<tool>_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), for Linux (`386`, `amd64`, `armv7`, `arm64`,
-`ppc64le`, `s390x`), macOS (`amd64`, `arm64`) and Windows (`386`, `amd64`), plus a `checksums.txt`:
+named `<tool>_<os>_<arch>.tar.gz` (`.zip` on Windows), for Linux (`386`, `amd64`, `armv7`, `arm64`, `ppc64le`,
+`s390x`), macOS (`amd64`, `arm64`) and Windows (`386`, `amd64`), plus a `checksums.txt`:
 
 ```shell
-VERSION=<version without the leading v>
-BASE_URL="https://github.com/iskorotkov/avro/releases/download/v${VERSION}"
-curl -fsSLO "${BASE_URL}/avrosv_${VERSION}_linux_amd64.tar.gz"
-curl -fsSLO "${BASE_URL}/checksums.txt"
-sha256sum --check --ignore-missing checksums.txt
-tar -xzf "avrosv_${VERSION}_linux_amd64.tar.gz" avrosv
-./avrosv --version
+curl -fsSL https://github.com/iskorotkov/avro/releases/latest/download/avrogen_linux_amd64.tar.gz | tar -xz avrogen
+./avrogen --version
 ```
-
-On macOS, verify the checksum with `shasum -a 256 --check --ignore-missing checksums.txt` instead of `sha256sum`.
 
 Replace `avrogen` with `avrosv` (or the other way round) in any of the commands above to get the other tool.
 
