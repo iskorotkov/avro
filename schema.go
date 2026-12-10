@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-
-	"github.com/iskorotkov/avro/v2/pkg/crc64"
 )
 
 type nullDefaultType struct{}
@@ -319,10 +317,10 @@ func (f *fingerprinter) FingerprintUsing(typ FingerprintType, stringer fmt.Strin
 	var fingerprint []byte
 	switch typ {
 	case CRC64Avro:
-		h := crc64.Sum(data)
+		h := SumCRC64(data)
 		fingerprint = h[:]
 	case CRC64AvroLE:
-		h := crc64.SumWithByteOrder(data, crc64.LittleEndian)
+		h := SumCRC64WithByteOrder(data, CRC64LittleEndian)
 		fingerprint = h[:]
 	case MD5:
 		h := md5.Sum(data) //nolint:gosec
