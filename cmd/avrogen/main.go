@@ -14,6 +14,7 @@ import (
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/iskorotkov/avro/v2/gen"
+	"github.com/iskorotkov/avro/v2/internal/buildversion"
 	"github.com/iskorotkov/avro/v2/registry"
 	"golang.org/x/tools/imports"
 )
@@ -34,6 +35,7 @@ type config struct {
 	LogicalTypes   repeatedFlag
 	FieldTypes     repeatedFlag
 	EnumsGen       bool
+	Version        bool
 }
 
 type repeatedFlag []string
@@ -67,6 +69,7 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	flgs.StringVar(&cfg.TemplateFileName, "template-filename", "", "Override output template with one loaded from file.")
 	flgs.StringVar(&cfg.SchemaRegistry, "schemaregistry", "", "The URL to schema registry, e.g.: http://localhost:8081.")
 	flgs.BoolVar(&cfg.EnumsGen, "enums", false, "Generate Go enums for Avro enums.")
+	flgs.BoolVar(&cfg.Version, "version", false, "Print the version and exit.")
 	flgs.Var(&cfg.LogicalTypes, "logicaltype",
 		"A logical type mapping of the form logicalType,goType[,import]. Can be specified multiple times.")
 	flgs.Var(&cfg.FieldTypes, "fieldtype",
@@ -79,6 +82,11 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	}
 	if err := flgs.Parse(args[1:]); err != nil {
 		return 1
+	}
+
+	if cfg.Version {
+		_, _ = fmt.Fprintln(stdout, "avrogen "+buildversion.Read())
+		return 0
 	}
 
 	if err := validateOpts(flgs.NArg(), cfg); err != nil {
