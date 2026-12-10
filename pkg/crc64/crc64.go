@@ -1,5 +1,8 @@
 // Package crc64 implements the Avro CRC-64 checksum.
 // See https://avro.apache.org/docs/current/spec.html#schema_fingerprints for information.
+//
+// Deprecated: use the CRC64 functions and constants of the root avro package instead,
+// such as avro.NewCRC64 and avro.SumCRC64.
 package crc64
 
 import (
