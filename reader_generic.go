@@ -160,14 +160,11 @@ func (r *Reader) readNext(schema Schema) any {
 		return obj
 	case Union:
 		types := schema.(*UnionSchema).Types()
-		idx64 := r.ReadLong()
-		// Compare in int64 to reject values that would truncate on 32-bit
-		// (e.g. 1<<32 narrows to 0 and silently selects types[0]).
-		if idx64 < 0 || idx64 > int64(len(types)-1) {
+		idx, ok := r.readUnionIndex(len(types))
+		if !ok {
 			r.ReportError("Read", "unknown union type")
 			return nil
 		}
-		idx := int(idx64)
 		schema = types[idx]
 		if schema.Type() == Null {
 			return nil
@@ -245,4 +242,14 @@ func byteSliceToArray(b []byte, size int) any {
 	vArr := reflect.New(reflect.ArrayOf(size, byteType)).Elem()
 	reflect.Copy(vArr, reflect.ValueOf(b))
 	return vArr.Interface()
+}
+
+func (r *Reader) readUnionIndex(branches int) (int, bool) {
+	idx64 := r.ReadLong()
+	// Compare in int64 to reject values that would truncate on 32-bit
+	// (e.g. 1<<32 narrows to 0 and silently selects types[0]).
+	if idx64 < 0 || idx64 >= int64(branches) {
+		return 0, false
+	}
+	return int(idx64), true
 }
