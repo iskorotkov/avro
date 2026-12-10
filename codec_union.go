@@ -624,8 +624,8 @@ func (e *unionResolverEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 func getUnionSchema(schema *UnionSchema, r *Reader) (int, Schema) {
 	types := schema.Types()
 
-	idx := int(r.ReadInt())
-	if idx < 0 || idx > len(types)-1 {
+	idx, ok := r.readUnionIndex(len(types))
+	if !ok {
 		r.ReportError("decode union type", "unknown union type")
 		return 0, nil
 	}
