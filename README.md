@@ -37,7 +37,14 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 
 You have 2 options:
 
-1. Use `replace` directive in `go.mod` and replace hamba/avro with this library. Only 1 file needs to be changed.
+1. Use `replace` directive in `go.mod` and replace hamba/avro with this library. Only 1 file needs to be changed. This works for the root `avro` package only: the `ocf`, `soe`, `registry` and `gen` packages import the root package by this library's path, so code that uses them needs option 2. `go mod tidy` also loads the tests of the root package, which import this library by its own path, so require this library at a different version than the replacement:
+
+   ```
+   require github.com/iskorotkov/avro/v2 v2.35.0 // indirect
+
+   replace github.com/hamba/avro/v2 => github.com/iskorotkov/avro/v2 v2.35.1
+   ```
+
 2. Replace hamba/avro with iskorotkov/avro in `go.mod`, then rewrite imports in all Go files from hamba/avro to iskorotkov/avro. A lot of files must be updated, but it is a cleaner approach and can be automated with bash script or LLM.
 
 ## Overview
