@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"unsafe"
-
-	"github.com/iskorotkov/avro/v2/internal/bytesx"
 )
 
 const (
@@ -68,7 +66,7 @@ func sizedReader(r io.Reader) lengther {
 		return rd
 	case *strings.Reader:
 		return rd
-	case *bytesx.ResetReader:
+	case inMemoryReader:
 		return rd
 	default:
 		return nil

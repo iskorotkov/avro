@@ -61,6 +61,13 @@ type lengther interface {
 	Len() int
 }
 
+// inMemoryReader is implemented by the in-memory readers of this module's other packages.
+// The root package cannot name their types: importing its own module breaks go.mod replace.
+type inMemoryReader interface {
+	lengther
+	InMemory()
+}
+
 // beginValue starts a new per-value budget unless another value is already being decoded.
 func (r *Reader) beginValue() {
 	if r.limits.open == 0 {
