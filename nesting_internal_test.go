@@ -31,10 +31,6 @@ func TestNesting_Enter(t *testing.T) {
 			got := n.enter(2, &err, "decode")
 
 			assert.Equal(t, test.want, got)
-			if test.wantErr == nil {
-				require.NoError(t, err)
-				return
-			}
 			require.ErrorIs(t, err, test.wantErr)
 		})
 	}

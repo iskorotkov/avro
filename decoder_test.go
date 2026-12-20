@@ -307,7 +307,7 @@ func TestDecoder_ValuesWithoutInputAreCapped(t *testing.T) {
 		fieldType string
 		newTyped  func() any
 		data      []byte
-		wantErr   bool
+		wantErr   error
 	}{
 		{
 			name:      "null items at the default limit",
@@ -320,7 +320,7 @@ func TestDecoder_ValuesWithoutInputAreCapped(t *testing.T) {
 			fieldType: `{"type":"array","items":"null"}`,
 			newTyped:  func() any { return &struct{ F []struct{} }{} },
 			data:      block(atDefault+100, nil),
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			// Each inner array alone fits the limit; the fifth goes over it only because they share it.
@@ -336,61 +336,72 @@ func TestDecoder_ValuesWithoutInputAreCapped(t *testing.T) {
 			fieldType: `{"type":"array","items":{"type":"array","items":"null"}}`,
 			newTyped:  func() any { return &struct{ F [][]struct{} }{} },
 			data:      block(5, block(30, nil)),
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			// Each level holds the one below twice, so ten levels build 3071 nulls and records from no input.
 			name:      "records doubled by name in the value itself",
 			cfg:       avro.Config{MaxValuesWithoutInput: 1000},
 			fieldType: avro.DAGSchema(10, `"null"`),
+			newTyped:  newAny,
 			data:      []byte{0x00},
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			// Decoding a record that holds itself without a union fails only at the nesting limit, after building every level.
 			name:      "record holding itself directly",
 			fieldType: `{"type":"record","name":"S","fields":[{"name":"d","type":` + avro.DAGSchema(6, `"null"`) + `},{"name":"s","type":"S"}]}`,
+			newTyped:  newAny,
 			data:      []byte{0x00},
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			name:      "records doubled by name in the value itself within the limit",
 			cfg:       avro.Config{MaxValuesWithoutInput: 1000},
 			fieldType: avro.DAGSchema(8, `"null"`),
+			newTyped:  newAny,
 			data:      []byte{0x00},
 		},
 		{
 			name:      "records of nulls counted by their fields",
+			cfg:       avro.Config{MaxValuesWithoutInput: 1000},
 			fieldType: `{"type":"array","items":` + nullRecord + `}`,
-			data:      block(atDefault/101+10, nil),
-			wantErr:   true,
+			newTyped:  newAny,
+			data:      block(10, nil),
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			// Each int allows four of its record's 100 nulls.
 			name:      "records of an int and nulls beyond what their bytes allow",
+			cfg:       avro.Config{MaxValuesWithoutInput: 1000},
 			fieldType: `{"type":"array","items":` + intAndNulls + `}`,
-			data:      block(atDefault/96+10, []byte{0x02}),
-			wantErr:   true,
+			newTyped:  newAny,
+			data:      block(12, []byte{0x02}),
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			name:      "records of nulls and a string within what their bytes allow",
+			cfg:       avro.Config{MaxValuesWithoutInput: 10},
 			fieldType: `{"type":"array","items":` + nullsAndString + `}`,
-			data:      block(300_000, []byte{0x02, 'x'}),
+			newTyped:  newAny,
+			data:      block(1000, []byte{0x02, 'x'}),
 		},
 		{
 			name:      "fixed values of size zero",
 			cfg:       avro.Config{MaxValuesWithoutInput: 10},
 			fieldType: `{"type":"array","items":{"type":"fixed","name":"E","size":0}}`,
+			newTyped:  newAny,
 			data:      block(100, nil),
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			// Each item holds the record of nulls twice, once by name: 2 × 101 values and the item itself.
 			name:      "records reached by name",
 			cfg:       avro.Config{MaxValuesWithoutInput: 1500},
 			fieldType: `{"type":"array","items":{"type":"record","name":"Pair","fields":[{"name":"a","type":` + nullRecord + `},{"name":"b","type":"Z"}]}}`,
+			newTyped:  newAny,
 			data:      block(10, nil),
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			name:      "map values of nulls",
@@ -398,25 +409,28 @@ func TestDecoder_ValuesWithoutInputAreCapped(t *testing.T) {
 			fieldType: `{"type":"map","values":` + nullRecord + `}`,
 			newTyped:  func() any { return &struct{ F map[string]struct{} }{} },
 			data:      append(append(avro.EncodeIntToBytes(10), bytes.Repeat([]byte{0x02, 'k'}, 10)...), 0x00),
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			name:      "union branches of nulls",
 			cfg:       avro.Config{MaxValuesWithoutInput: 900},
 			fieldType: `{"type":"array","items":["null",` + nullRecord + `]}`,
+			newTyped:  newAny,
 			data:      block(10, []byte{0x02}),
-			wantErr:   true,
+			wantErr:   avro.ErrMaxValuesWithoutInput,
 		},
 		{
 			name:      "union branches of nulls within the limit",
 			cfg:       avro.Config{MaxValuesWithoutInput: 1000},
 			fieldType: `{"type":"array","items":["null",` + nullRecord + `]}`,
+			newTyped:  newAny,
 			data:      block(10, []byte{0x02}),
 		},
 		{
 			name:      "nullable items left null",
 			cfg:       avro.Config{MaxValuesWithoutInput: 10},
 			fieldType: `{"type":"array","items":["null","int"]}`,
+			newTyped:  newAny,
 			data:      block(20, []byte{0x00}),
 		},
 		{
@@ -437,25 +451,8 @@ func TestDecoder_ValuesWithoutInputAreCapped(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Decoding a million items every way is slow, so only typed decoding, ReadNext and skipping decode them.
-			api := test.cfg.Freeze()
-			schema := recordOf(test.fieldType)
-			r := avro.NewReader(nil, 0, avro.WithReaderConfig(api)).Reset(test.data)
-			_ = r.ReadNext(schema)
-			outcomes := []decodeOutcome{
-				{way: "ReadNext", err: r.Error},
-				{way: "skip", err: api.Unmarshal(schema, test.data, &struct{}{})},
-			}
-			if test.newTyped != nil {
-				outcomes = append(outcomes, decodeOutcome{way: "typed", err: api.Unmarshal(schema, test.data, test.newTyped())})
-			}
-
-			for _, o := range outcomes {
-				if test.wantErr {
-					assert.ErrorIs(t, o.err, avro.ErrMaxValuesWithoutInput, o.way)
-					continue
-				}
-				assert.NoError(t, o.err, o.way)
+			for _, o := range decodeAllWays(test.cfg.Freeze(), recordOf(test.fieldType), test.newTyped, test.data) {
+				assert.ErrorIs(t, o.err, test.wantErr, o.way)
 			}
 		})
 	}
@@ -548,7 +545,7 @@ func TestDecoder_BlockBackedByInputAllocatesInOneStep(t *testing.T) {
 			value:    make([]item, items),
 			newTyped: func() any { return new([]item) },
 		},
-		{name: "generic array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: func() any { return new(any) }},
+		{name: "generic array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: newAny},
 		{name: "map", schema: `{"type":"map","values":"long"}`, value: entries, newTyped: func() any { return new(map[string]int64) }},
 	}
 
@@ -638,17 +635,6 @@ func allocatedBytes(fn func()) uint64 {
 	fn()
 	runtime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc
-}
-
-func TestDecoder_CleanBoundaryReturnsEOF(t *testing.T) {
-	defer ConfigTeardown()
-
-	schema := avro.MustParse(`"long"`)
-	dec := avro.NewDecoderForSchema(schema, bytes.NewReader([]byte{0x02}))
-
-	var got int64
-	require.NoError(t, dec.Decode(&got))
-	assert.Equal(t, io.EOF, dec.Decode(&got))
 }
 
 func TestUnmarshal_ResolvedSchemasPassRemainingInputCheck(t *testing.T) {

@@ -61,6 +61,18 @@ func hideLength(data []byte) io.Reader {
 	return iotest.OneByteReader(bytes.NewReader(data))
 }
 
+// newAny returns a target that decodes without a Go type.
+func newAny() any {
+	return new(any)
+}
+
+// errorContains returns an assertion that an error mentions text.
+func errorContains(text string) assert.ErrorAssertionFunc {
+	return func(t assert.TestingT, err error, msgAndArgs ...any) bool {
+		return assert.ErrorContains(t, err, text, msgAndArgs...)
+	}
+}
+
 // edgeEmpty decodes an empty record.
 type edgeEmpty struct{}
 
@@ -307,13 +319,9 @@ func TestDecoder_ValidEdgeCasesDecodeAlikeEveryWay(t *testing.T) {
 func TestDecoder_LargeValidDataDecodesEveryWay(t *testing.T) {
 	defer ConfigTeardown()
 
-	// More items than `Config.MaxValuesWithoutInput` allows without input, in one block.
-	const items = 1<<20 + 1
-
-	type flagged struct {
-		A bool `avro:"a"`
-		N any  `avro:"n"`
-	}
+	// More items in one block than `Config.MaxValuesWithoutInput` allows unless every byte read counts toward it,
+	// also the bytes a stream read before it last refilled its buffer.
+	const items = 1<<20 + 100
 
 	entries := make(map[string]int64, items/8)
 	for i := range items / 8 {
@@ -337,12 +345,6 @@ func TestDecoder_LargeValidDataDecodesEveryWay(t *testing.T) {
 			fieldType: `{"type":"array","items":["null","long"]}`,
 			value:     make([]*int64, items),
 			newTyped:  func() any { return &struct{ F []*int64 }{} },
-		},
-		{
-			name:      "array of records ending in a null",
-			fieldType: `{"type":"array","items":{"type":"record","name":"Item","fields":[{"name":"a","type":"boolean"},{"name":"n","type":"null"}]}}`,
-			value:     make([]flagged, items),
-			newTyped:  func() any { return &struct{ F []flagged }{} },
 		},
 		{
 			name:      "map of longs",

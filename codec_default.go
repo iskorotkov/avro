@@ -91,22 +91,22 @@ func defaultValues(v any, sharedStrings bool) int {
 	case nil:
 	case string:
 		if !sharedStrings {
-			n = addCount(n, len(v))
+			n = saturatingAdd(n, len(v))
 		}
 	case []any:
 		for _, item := range v {
-			n = addCount(n, defaultValues(item, sharedStrings))
+			n = saturatingAdd(n, defaultValues(item, sharedStrings))
 		}
 	case map[string]any:
 		for key, item := range v {
 			if !sharedStrings {
-				n = addCount(n, len(key))
+				n = saturatingAdd(n, len(key))
 			}
-			n = addCount(n, defaultValues(item, sharedStrings))
+			n = saturatingAdd(n, defaultValues(item, sharedStrings))
 		}
 	default:
 		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-			n = addCount(n, rv.Len())
+			n = saturatingAdd(n, rv.Len())
 		}
 	}
 	return n

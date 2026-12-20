@@ -3,10 +3,8 @@ package avro
 import (
 	"cmp"
 	"iter"
+	"math"
 )
-
-// maxWireSize saturates minimum wire sizes so sums over huge schemas cannot overflow.
-const maxWireSize = 1 << 30
 
 // minWireSize returns a lower bound on the number of bytes any value of schema occupies on the wire.
 func minWireSize(schema Schema) int {
@@ -21,15 +19,15 @@ func wireSize(schema Schema, sizeOf func(*RecordSchema) int) int {
 	case *EnumSchema, *ArraySchema, *MapSchema:
 		return 1
 	case *FixedSchema:
-		return min(s.Size(), maxWireSize)
+		return s.Size()
 	case *RefSchema:
 		return wireSize(s.Schema(), sizeOf)
 	case *UnionSchema:
-		smallest := maxWireSize
+		smallest := math.MaxInt
 		for _, t := range s.Types() {
 			smallest = min(smallest, wireSize(t, sizeOf))
 		}
-		return min(1+smallest, maxWireSize)
+		return saturatingAdd(1, smallest)
 	case *RecordSchema:
 		return sizeOf(s)
 	default:
@@ -88,10 +86,10 @@ func valuesWithoutInput(schema Schema, valuesOf func(*RecordSchema) int) int {
 	}
 }
 
-// saturatingAdd adds sizes of at most maxWireSize without overflowing a 32-bit int.
+// saturatingAdd returns the sum of two sizes or counts, or the largest int when that overflows.
 func saturatingAdd(a, b int) int {
-	if b > maxWireSize-a {
-		return maxWireSize
+	if b > math.MaxInt-a {
+		return math.MaxInt
 	}
 	return a + b
 }

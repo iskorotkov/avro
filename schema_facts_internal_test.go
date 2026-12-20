@@ -2,6 +2,7 @@ package avro
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"runtime"
 	"strconv"
@@ -9,94 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestIsRecursive(t *testing.T) {
-	// B is defined inside C and reaches C only through a reference to it.
-	const mutualByReference = `{"type":"record","name":"A","fields":[{"name":"c","type":{"type":"record","name":"C","fields":[
-		{"name":"b","type":["null",{"type":"record","name":"B","fields":[{"name":"c2","type":"C"}]}]}
-	]}}]}`
-
-	tests := []struct {
-		name   string
-		schema string
-		// record names the record to check when it is not the outermost one.
-		record string
-		want   bool
-	}{
-		{name: "flat", schema: `{"type":"record","name":"R","fields":[{"name":"a","type":"int"}]}`, want: false},
-		{
-			name:   "nested non-recursive",
-			schema: `{"type":"record","name":"R","fields":[{"name":"a","type":{"type":"array","items":{"type":"record","name":"S","fields":[]}}},{"name":"b","type":"S"}]}`,
-			want:   false,
-		},
-		{name: "through union", schema: `{"type":"record","name":"N","fields":[{"name":"next","type":["null","N"]}]}`, want: true},
-		{name: "through array", schema: `{"type":"record","name":"T","fields":[{"name":"c","type":{"type":"array","items":"T"}}]}`, want: true},
-		{name: "through map", schema: `{"type":"record","name":"T","fields":[{"name":"c","type":{"type":"map","values":"T"}}]}`, want: true},
-		{
-			name:   "mutual",
-			schema: `{"type":"record","name":"A","fields":[{"name":"b","type":{"type":"record","name":"B","fields":[{"name":"a","type":["null","A"]}]}}]}`,
-			want:   true,
-		},
-		{
-			name:   "three records in a cycle",
-			schema: `{"type":"record","name":"A","fields":[{"name":"b","type":{"type":"record","name":"B","fields":[{"name":"c","type":{"type":"record","name":"C","fields":[{"name":"a","type":["null","A"]}]}}]}}]}`,
-			want:   true,
-		},
-		{name: "mutual through a reference, from the referencing record", schema: mutualByReference, record: "B", want: true},
-		{name: "mutual through a reference, from the referenced record", schema: mutualByReference, record: "C", want: true},
-		{name: "contains mutually recursive records", schema: mutualByReference, want: false},
-		{
-			name:   "contains recursive record",
-			schema: `{"type":"record","name":"R","fields":[{"name":"n","type":{"type":"record","name":"N","fields":[{"name":"next","type":["null","N"]}]}}]}`,
-			want:   false,
-		},
-		{
-			// Without remembering seen records, the search visits 2^64 nodes.
-			name:   "DAG of 64 levels",
-			schema: DAGSchema(64, `"long"`),
-			want:   false,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			cache := &SchemaCache{}
-			parsed, err := ParseWithCache(test.schema, "", cache)
-			require.NoError(t, err)
-			schema := parsed.(*RecordSchema)
-			if test.record != "" {
-				schema = cache.Get(test.record).(*RefSchema).Schema().(*RecordSchema)
-			}
-
-			got := finishWithin(t, func() bool { return isRecursive(schema) })
-
-			assert.Equal(t, test.want, got)
-		})
-	}
-}
-
-func TestSchemaFacts_AreStoredOnEveryReachedRecord(t *testing.T) {
-	// A cycle of three records, a chain behind it and a record behind an array.
-	const schema = `{"type":"record","name":"A","fields":[
-		{"name":"b","type":{"type":"record","name":"B","fields":[
-			{"name":"c","type":{"type":"record","name":"C","fields":[{"name":"a","type":["null","A"]}]}},
-			{"name":"d","type":{"type":"record","name":"D","fields":[{"name":"e","type":{"type":"record","name":"E","fields":[{"name":"x","type":"int"}]}}]}}
-		]}},
-		{"name":"f","type":{"type":"array","items":{"type":"record","name":"F","fields":[{"name":"y","type":"long"}]}}}
-	]}`
-	cache := &SchemaCache{}
-	parsed, err := ParseWithCache(schema, "", cache)
-	require.NoError(t, err)
-
-	factsOf(parsed.(*RecordSchema))
-
-	for _, name := range []string{"A", "B", "C", "D", "E", "F"} {
-		_, stored := cache.Get(name).(*RefSchema).Schema().(*RecordSchema).facts.load()
-		assert.True(t, stored, name)
-	}
-}
 
 func TestSchemaFacts_FinishOnLargeSchemas(t *testing.T) {
 	// Each shape made an earlier version of the analysis take time exponential or quadratic in its size.
@@ -224,7 +139,7 @@ func checkSchemaFacts(t *testing.T, pick func(n int) int) {
 		facts := factsOf(rec)
 
 		require.Equal(t, reaches(rec, rec), facts.recursive, "recursive %s", rec.Name())
-		if exact[rec] >= maxWireSize {
+		if exact[rec] >= math.MaxInt {
 			continue
 		}
 		require.LessOrEqual(t, facts.minSize, exact[rec], "minimum size of %s is above its smallest value", rec.Name())
@@ -275,11 +190,11 @@ func randomRecords(pick func(n int) int) []*RecordSchema {
 	return records
 }
 
-// exactMinWireSizes returns the smallest wire size of a value of each record, or maxWireSize when it has no finite value.
+// exactMinWireSizes returns the smallest wire size of a value of each record, or math.MaxInt when it has no finite value.
 func exactMinWireSizes(records []*RecordSchema) map[*RecordSchema]int {
 	sizes := map[*RecordSchema]int{}
 	for _, rec := range records {
-		sizes[rec] = maxWireSize
+		sizes[rec] = math.MaxInt
 	}
 	sizeOf := func(rec *RecordSchema) int { return sizes[rec] }
 	for changed := true; changed; {

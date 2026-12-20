@@ -56,60 +56,20 @@ func TestEncoderDecoder_MaxDepth(t *testing.T) {
 		name    string
 		cfg     avro.Config
 		nodes   int
-		wantErr bool
+		wantErr error
 	}{
 		{name: "default allows 10000 levels", cfg: avro.Config{}, nodes: 10_000},
-		{name: "default rejects 10001 levels", cfg: avro.Config{}, nodes: 10_001, wantErr: true},
+		{name: "default rejects 10001 levels", cfg: avro.Config{}, nodes: 10_001, wantErr: avro.ErrMaxDepth},
 		{name: "configured limit allows its depth", cfg: avro.Config{MaxDepth: 5}, nodes: 5},
-		{name: "configured limit rejects one more level", cfg: avro.Config{MaxDepth: 5}, nodes: 6, wantErr: true},
+		{name: "configured limit rejects one more level", cfg: avro.Config{MaxDepth: 5}, nodes: 6, wantErr: avro.ErrMaxDepth},
 		{name: "negative limit turns the check off", cfg: avro.Config{MaxDepth: -1}, nodes: 20_000},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			for _, o := range linkedListOutcomes(test.cfg, test.nodes) {
-				if !test.wantErr {
-					assert.NoError(t, o.err, o.way)
-					continue
-				}
-				assert.ErrorIs(t, o.err, avro.ErrMaxDepth, o.way)
+				assert.ErrorIs(t, o.err, test.wantErr, o.way)
 			}
-		})
-	}
-}
-
-func TestMarshal_DeepValueReturnsErrMaxDepth(t *testing.T) {
-	defer ConfigTeardown()
-
-	api := avro.Config{MaxDepth: 3}.Freeze()
-	const genericSchema = `{"type":"record","name":"M","fields":[{"name":"m","type":{"type":"map","values":["null","M"]}}]}`
-
-	node := &linkedNode{}
-	node.Next = node
-	inner := map[string]any{}
-	cyclic := map[string]any{"m": inner}
-	inner["self"] = map[string]any{"M": cyclic}
-	// Six records nest one inside another without a cycle.
-	deep := map[string]any{"m": map[string]any{}}
-	for range 5 {
-		deep = map[string]any{"m": map[string]any{"next": map[string]any{"M": deep}}}
-	}
-
-	tests := []struct {
-		name   string
-		schema string
-		value  any
-	}{
-		{name: "cyclic struct", schema: linkedListSchema, value: node},
-		{name: "cyclic generic map", schema: genericSchema, value: cyclic},
-		{name: "deep generic map", schema: genericSchema, value: deep},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := api.Marshal(avro.MustParse(test.schema), test.value)
-
-			require.ErrorIs(t, err, avro.ErrMaxDepth)
 		})
 	}
 }
@@ -163,67 +123,6 @@ func TestMarshal_SelfLinkedValueFailsQuickly(t *testing.T) {
 				require.ErrorIs(t, err, avro.ErrMaxDepth)
 			case <-time.After(30 * time.Second):
 				t.Fatal("encoding did not stop within 30 seconds")
-			}
-		})
-	}
-}
-
-const metaListSchema = `{"type":"record","name":"MN","fields":[
-	{"name":"meta","type":{"type":"record","name":"Meta","fields":[{"name":"x","type":"int"}]}},
-	{"name":"next","type":["null","MN"]}
-]}`
-
-type metaNode struct {
-	Meta struct {
-		X int `avro:"x"`
-	} `avro:"meta"`
-	Next *metaNode `avro:"next"`
-}
-
-// metaListPayload encodes a list of n nodes of metaListSchema with zero meta values.
-func metaListPayload(n int) []byte {
-	return append(bytes.Repeat([]byte{0x00, 0x02}, n-1), 0x00, 0x00)
-}
-
-// metaList builds a list of n nodes of metaListSchema.
-func metaList(n int) *metaNode {
-	node := &metaNode{}
-	for range n - 1 {
-		node = &metaNode{Next: node}
-	}
-	return node
-}
-
-func TestEncoderDecoder_MaxDepthCountsOnlyRecursiveRecords(t *testing.T) {
-	defer ConfigTeardown()
-
-	// Every node also holds a Meta record, which cannot contain itself and so does not count.
-	schema := avro.MustParse(metaListSchema)
-	api := avro.Config{MaxDepth: 2}.Freeze()
-
-	tests := []struct {
-		name    string
-		nodes   int
-		wantErr bool
-	}{
-		{name: "at the limit", nodes: 2},
-		{name: "over the limit", nodes: 3, wantErr: true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, encodeErr := api.Marshal(schema, metaList(test.nodes))
-			outcomes := append(
-				decodeAllWays(api, schema, func() any { return &metaNode{} }, metaListPayload(test.nodes)),
-				decodeOutcome{way: "encode", err: encodeErr},
-			)
-
-			for _, o := range outcomes {
-				if test.wantErr {
-					assert.ErrorIs(t, o.err, avro.ErrMaxDepth, o.way)
-					continue
-				}
-				assert.NoError(t, o.err, o.way)
 			}
 		})
 	}

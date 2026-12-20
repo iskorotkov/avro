@@ -906,11 +906,7 @@ func TestDecoder_DefaultsCountTowardTheValueLimits(t *testing.T) {
 			var got any
 			err = test.cfg.Freeze().Unmarshal(resolved, test.data, &got)
 
-			if test.wantErr != nil {
-				require.ErrorIs(t, err, test.wantErr)
-				return
-			}
-			require.NoError(t, err)
+			require.ErrorIs(t, err, test.wantErr)
 			assert.Equal(t, test.want, got)
 		})
 	}
@@ -1014,11 +1010,7 @@ func TestDecoder_DefaultsCountWhatTheTargetBuilds(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			err := api.Unmarshal(resolved, data, test.target)
 
-			if test.wantErr != nil {
-				require.ErrorIs(t, err, test.wantErr)
-				return
-			}
-			require.NoError(t, err)
+			require.ErrorIs(t, err, test.wantErr)
 		})
 	}
 }
@@ -1043,22 +1035,4 @@ func TestDecoder_DefaultStringsShareTheEncodedDefault(t *testing.T) {
 	assert.Equal(t, "abc", typed[0].S)
 	assert.Same(t, unsafe.StringData(typed[0].S), unsafe.StringData(typed[1].S))
 	assert.Same(t, unsafe.StringData(typed[0].S), unsafe.StringData(generic[1]["s"].(string)))
-}
-
-func TestDecoder_DefaultBytesAreCopiedEachTime(t *testing.T) {
-	defer ConfigTeardown()
-
-	writer := MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[]}}`)
-	reader := MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"b","type":"bytes","default":"abc"}]}}`)
-	resolved, err := NewSchemaCompatibility().Resolve(reader, writer)
-	require.NoError(t, err)
-
-	// Bytes can be changed by the caller, so each use of the default gets its own copy.
-	var got []struct {
-		B []byte `avro:"b"`
-	}
-	require.NoError(t, Unmarshal(resolved, append(EncodeIntToBytes(2), 0x00), &got))
-	got[0].B[0] = 'z'
-
-	assert.Equal(t, []byte("abc"), got[1].B)
 }

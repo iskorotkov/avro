@@ -35,27 +35,24 @@ func TestDecoder_UnionIndexIsCheckedTheSameOnEveryPath(t *testing.T) {
 		}{}
 	}
 
+	unknownType := errorContains("unknown union type")
 	tests := []struct {
 		name    string
 		data    []byte
-		wantErr bool
+		wantErr assert.ErrorAssertionFunc
 	}{
-		{name: "first branch", data: []byte{0x00}},
-		{name: "first branch as a padded varint", data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x00}},
-		{name: "past the last branch", data: []byte{0x06}, wantErr: true},
-		{name: "negative", data: []byte{0x01}, wantErr: true},
-		{name: "zero in the low 32 bits", data: []byte{0x80, 0x80, 0x80, 0x80, 0x30}, wantErr: true},
-		{name: "above the int range", data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40}, wantErr: true},
+		{name: "first branch", data: []byte{0x00}, wantErr: assert.NoError},
+		{name: "first branch as a padded varint", data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x00}, wantErr: assert.NoError},
+		{name: "past the last branch", data: []byte{0x06}, wantErr: unknownType},
+		{name: "negative", data: []byte{0x01}, wantErr: unknownType},
+		{name: "zero in the low 32 bits", data: []byte{0x80, 0x80, 0x80, 0x80, 0x30}, wantErr: unknownType},
+		{name: "above the int range", data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40}, wantErr: unknownType},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			for _, o := range decodeAllWays(avro.DefaultConfig, schema, newTyped, test.data) {
-				if test.wantErr {
-					assert.ErrorContains(t, o.err, "unknown union type", o.way)
-					continue
-				}
-				assert.NoError(t, o.err, o.way)
+				test.wantErr(t, o.err, o.way)
 			}
 		})
 	}

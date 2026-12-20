@@ -144,31 +144,16 @@ func (r *Reader) startItem(op string, values int) bool {
 	if values == 0 || r.limits.helper {
 		return true
 	}
-	used := addSaturating(uint64(values), uint64(r.limits.withoutInput))
-	allowed := addSaturating(uint64(r.cfg.getMaxValuesWithoutInput()), mulSaturating(r.offset()-r.limits.start, valuesPerInputByte))
+	// Neither sum can overflow: each term is at most the largest int.
+	used := uint64(values) + uint64(r.limits.withoutInput)
+	read := min(uint64(r.offset()-r.limits.start), math.MaxInt/valuesPerInputByte)
+	allowed := uint64(r.cfg.getMaxValuesWithoutInput()) + read*valuesPerInputByte
 	if used > allowed || used > math.MaxInt {
 		r.reportErr(op, ErrMaxValuesWithoutInput)
 		return false
 	}
 	r.limits.withoutInput = int(used)
 	return true
-}
-
-// addSaturating returns a plus b, or the largest uint64 when that overflows.
-func addSaturating(a, b uint64) uint64 {
-	if a > math.MaxUint64-b {
-		return math.MaxUint64
-	}
-	return a + b
-}
-
-// mulSaturating returns a times b, or the largest uint64 when that overflows.
-func mulSaturating(a, b int) uint64 {
-	hi, lo := bits.Mul64(uint64(a), uint64(b))
-	if hi != 0 {
-		return math.MaxUint64
-	}
-	return lo
 }
 
 // shareLimits runs fn with the helper reader rr counting its elements toward the limits of the value r is decoding,

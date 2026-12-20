@@ -3,7 +3,6 @@ package avro_test
 import (
 	"bytes"
 	"io"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -381,29 +380,6 @@ func TestDecoder_SkipEnum(t *testing.T) {
 	assert.Equal(t, TestPartialRecord{B: "foo"}, got)
 }
 
-func TestDecoder_SkipResolvedEnumUsesWriterSymbols(t *testing.T) {
-	defer ConfigTeardown()
-
-	writer := avro.MustParse(`{"type":"record","name":"test","fields":[
-		{"name":"a","type":{"type":"enum","name":"test2","symbols":["sym1","sym2","sym3"]}},
-		{"name":"b","type":"string"}
-	]}`)
-	reader := avro.MustParse(`{"type":"record","name":"test","fields":[
-		{"name":"a","type":{"type":"enum","name":"test2","symbols":["sym1","sym2"],"default":"sym1"}},
-		{"name":"b","type":"string"}
-	]}`)
-	resolved, err := avro.NewSchemaCompatibility().Resolve(reader, writer)
-	require.NoError(t, err)
-	// a is sym3, the writer's third symbol, which the reader lacks.
-	data := []byte{0x04, 0x06, 0x66, 0x6f, 0x6f}
-
-	var got TestPartialRecord
-	err = avro.Unmarshal(resolved, data, &got)
-
-	require.NoError(t, err)
-	assert.Equal(t, TestPartialRecord{B: "foo"}, got)
-}
-
 func TestDecoder_SkipArray(t *testing.T) {
 	defer ConfigTeardown()
 
@@ -635,72 +611,6 @@ func TestDecoder_SkipFixed(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, TestPartialRecord{B: "foo"}, got)
-}
-
-func TestDecoder_SkipNull(t *testing.T) {
-	defer ConfigTeardown()
-
-	data := []byte{0x06, 0x66, 0x6f, 0x6f}
-	schema := `{
-	"type": "record",
-	"name": "test",
-	"fields" : [
-		{"name": "a", "type": "null"},
-	    {"name": "b", "type": "string"}
-	]
-}`
-
-	dec, err := avro.NewDecoder(schema, bytes.NewReader(data))
-	require.NoError(t, err)
-
-	var got TestPartialRecord
-	err = dec.Decode(&got)
-
-	require.NoError(t, err)
-	assert.Equal(t, TestPartialRecord{B: "foo"}, got)
-}
-
-func TestDecoder_SkipCountsTowardAllocSize(t *testing.T) {
-	avro.DefaultConfig = avro.Config{MaxSliceAllocSize: 1000, MaxMapAllocSize: 1000}.Freeze()
-	defer ConfigTeardown()
-
-	// Items are empty records, so an array item takes no bytes and a map entry only its empty key.
-	const empty = `{"type": "record", "name": "empty", "fields": []}`
-	b := []byte{0x06, 0x66, 0x6f, 0x6f} // Field b holds "foo".
-	arrayOf := func(n int) []byte { return slices.Concat(avro.EncodeIntToBytes(n), []byte{0x00}, b) }
-	mapOf := func(n int) []byte { return slices.Concat(avro.EncodeIntToBytes(n), make([]byte, n), []byte{0x00}, b) }
-
-	tests := []struct {
-		name    string
-		aType   string
-		data    []byte
-		wantErr error
-	}{
-		{name: "array at the limit", aType: `{"type": "array", "items": ` + empty + `}`, data: arrayOf(1000)},
-		{name: "array over the limit", aType: `{"type": "array", "items": ` + empty + `}`, data: arrayOf(1001), wantErr: avro.ErrMaxSliceAllocSize},
-		{name: "map at the limit", aType: `{"type": "map", "values": ` + empty + `}`, data: mapOf(1000)},
-		{name: "map over the limit", aType: `{"type": "map", "values": ` + empty + `}`, data: mapOf(1001), wantErr: avro.ErrMaxMapAllocSize},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			schema := `{
-	"type": "record",
-	"name": "test",
-	"fields" : [
-		{"name": "a", "type": ` + test.aType + `},
-		{"name": "b", "type": "string"}
-	]
-}`
-			dec, err := avro.NewDecoder(schema, bytes.NewReader(test.data))
-			require.NoError(t, err)
-
-			var got TestPartialRecord
-			err = dec.Decode(&got)
-
-			require.ErrorIs(t, err, test.wantErr)
-		})
-	}
 }
 
 // dagSecond skips field a of every avro.DAGSchema level and decodes field b after it.

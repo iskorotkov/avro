@@ -81,7 +81,7 @@ func BenchmarkLargeBlockDecode(b *testing.B) {
 			value:    make([]item, items),
 			newTyped: func() any { return new([]item) },
 		},
-		{name: "generic array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: func() any { return new(any) }},
+		{name: "generic array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: newAny},
 		{name: "map", schema: `{"type":"map","values":"long"}`, value: entries, newTyped: func() any { return new(map[string]int64) }},
 	}
 

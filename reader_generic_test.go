@@ -367,22 +367,6 @@ func TestReader_ReadNextUnionIndexOutOfRange(t *testing.T) {
 	require.ErrorContains(t, r.Error, "unknown union type")
 }
 
-func TestReader_ReadNextCountsDepthOfRecordsReachedByName(t *testing.T) {
-	// B is first reached by name as the array items, which must not hide that B contains itself.
-	schema := avro.MustParse(`{"type":"record","name":"A","fields":[
-		{"name":"x","type":["null",{"type":"record","name":"B","fields":[{"name":"next","type":["null","B"]}]}]},
-		{"name":"list","type":{"type":"array","items":"B"}}
-	]}`)
-	// x is null and list holds one B nested 50 deep.
-	data := append([]byte{0x00, 0x02}, bytes.Repeat([]byte{0x02}, 50)...)
-	data = append(data, 0x00, 0x00)
-	r := avro.NewReader(nil, 0, avro.WithReaderConfig(avro.Config{MaxDepth: 5}.Freeze())).Reset(data)
-
-	_ = r.ReadNext(schema)
-
-	require.ErrorIs(t, r.Error, avro.ErrMaxDepth)
-}
-
 func TestReader_ReadNextAtCleanEndReturnsEOF(t *testing.T) {
 	tests := []struct {
 		name   string

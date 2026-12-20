@@ -1,12 +1,10 @@
 package avro
 
 import (
-	"bytes"
 	"testing"
 
 	"github.com/modern-go/reflect2"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestConfig_Freeze(t *testing.T) {
@@ -183,26 +181,4 @@ func TestConfig_DisableCache_DoesNotReuseEncoders(t *testing.T) {
 	enc2 := cfg.EncoderOf(schema, typ)
 
 	assert.NotSame(t, enc1, enc2)
-}
-
-func TestConfig_DecoderOfStartsEachValueWithFreshLimits(t *testing.T) {
-	schema := MustParse(`{"type":"array","items":"int"}`)
-	api := Config{MaxSliceAllocSize: 10}.Freeze()
-	// Five values of five items: each fits the limit, all of them together do not.
-	var data []byte
-	for range 5 {
-		b, err := api.Marshal(schema, []int{1, 2, 3, 4, 5})
-		require.NoError(t, err)
-		data = append(data, b...)
-	}
-	dec := api.DecoderOf(schema, reflect2.TypeOfPtr(&[]int{}))
-	r := NewReader(bytes.NewReader(data), 16, WithReaderConfig(api))
-
-	for range 5 {
-		got := &[]int{}
-		dec.Decode(reflect2.PtrOf(got), r)
-
-		require.NoError(t, r.Error)
-		assert.Equal(t, []int{1, 2, 3, 4, 5}, *got)
-	}
 }

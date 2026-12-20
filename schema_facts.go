@@ -138,7 +138,7 @@ func (c *valueCounter) count(rec *RecordSchema) int {
 		n = 1
 	}
 	for field := range wireFields(rec) {
-		n = addCount(n, valuesWithoutInput(field.Type(), c.count))
+		n = saturatingAdd(n, valuesWithoutInput(field.Type(), c.count))
 	}
 	c.counting[rec] = false
 	c.counted[rec] = n
@@ -186,12 +186,4 @@ func containedRecords(rec *RecordSchema) []*RecordSchema {
 		walk(field.Type())
 	}
 	return records
-}
-
-// addCount adds counts of values, which bound what is built from above, so it saturates at the largest int.
-func addCount(a, b int) int {
-	if b > math.MaxInt-a {
-		return math.MaxInt
-	}
-	return a + b
 }
