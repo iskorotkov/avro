@@ -3,6 +3,7 @@ package avro_test
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/iskorotkov/avro/v2"
@@ -51,5 +52,52 @@ func BenchmarkRecursiveReadNext(b *testing.B) {
 
 	for b.Loop() {
 		_ = r.Reset(data).ReadNext(schema)
+	}
+}
+
+// BenchmarkLargeBlockDecode decodes arrays and maps written as one block, as other Avro writers do,
+// which is where block guards that allocate in steps would cost the most.
+func BenchmarkLargeBlockDecode(b *testing.B) {
+	const items = 100_000
+	type item struct {
+		A int64  `avro:"a"`
+		B string `avro:"b"`
+	}
+	entries := make(map[string]int64, items)
+	for i := range items {
+		entries[strconv.Itoa(i)] = int64(i)
+	}
+
+	benchmarks := []struct {
+		name     string
+		schema   string
+		value    any
+		newTyped func() any
+	}{
+		{name: "long array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: func() any { return new([]int64) }},
+		{
+			name:     "record array",
+			schema:   `{"type":"array","items":{"type":"record","name":"Item","fields":[{"name":"a","type":"long"},{"name":"b","type":"string"}]}}`,
+			value:    make([]item, items),
+			newTyped: func() any { return new([]item) },
+		},
+		{name: "generic array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: func() any { return new(any) }},
+		{name: "map", schema: `{"type":"map","values":"long"}`, value: entries, newTyped: func() any { return new(map[string]int64) }},
+	}
+
+	for _, bench := range benchmarks {
+		b.Run(bench.name, func(b *testing.B) {
+			schema := avro.MustParse(bench.schema)
+			data, err := avro.Config{BlockLength: items}.Freeze().Marshal(schema, bench.value)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			b.ReportAllocs()
+
+			for b.Loop() {
+				_ = avro.Unmarshal(schema, data, bench.newTyped())
+			}
+		})
 	}
 }

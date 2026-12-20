@@ -74,7 +74,7 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		}
 
 		if isNil {
-			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(min(l, maxBlockPrealloc)))
+			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(r.allocItems(l, maxBlockPrealloc, mapEntryWireSize(d.value))))
 			isNil = false
 		}
 
@@ -140,7 +140,7 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 		}
 
 		if isNil {
-			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(min(l, maxBlockPrealloc)))
+			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(r.allocItems(l, maxBlockPrealloc, mapEntryWireSize(d.value))))
 			isNil = false
 		}
 

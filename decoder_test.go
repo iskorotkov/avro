@@ -185,7 +185,10 @@ func TestDecoder_BlockCountExceedsRemainingInput(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			for _, o := range decodeAllWays(avro.DefaultConfig, recordOf(test.fieldType), test.newTyped, test.data) {
 				assert.ErrorIs(t, o.err, io.ErrUnexpectedEOF, o.way)
-				assert.ErrorContains(t, o.err, "block count exceeds remaining input", o.way)
+				// A stream of unknown length finds the count too large only where its input ends.
+				if !o.unknownLength {
+					assert.ErrorContains(t, o.err, "block count exceeds remaining input", o.way)
+				}
 			}
 		})
 	}
@@ -510,6 +513,60 @@ func TestDecoder_StreamingForgedCountAllocatesInChunks(t *testing.T) {
 			})
 
 			assert.Less(t, allocated, uint64(16<<20))
+		})
+	}
+}
+
+// largeBlock is a config whose encoder writes arrays and maps of up to 2^21 items as one block, as other Avro writers do.
+func largeBlock() avro.API {
+	return avro.Config{BlockLength: 1 << 21}.Freeze()
+}
+
+func TestDecoder_BlockBackedByInputAllocatesInOneStep(t *testing.T) {
+	defer ConfigTeardown()
+
+	const items = 100_000
+	type item struct {
+		A int64  `avro:"a"`
+		B string `avro:"b"`
+	}
+	entries := make(map[string]int64, items)
+	for i := range items {
+		entries[strconv.Itoa(i)] = int64(i)
+	}
+
+	tests := []struct {
+		name     string
+		schema   string
+		value    any
+		newTyped func() any
+	}{
+		{name: "long array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: func() any { return new([]int64) }},
+		{
+			name:     "record array",
+			schema:   `{"type":"array","items":{"type":"record","name":"Item","fields":[{"name":"a","type":"long"},{"name":"b","type":"string"}]}}`,
+			value:    make([]item, items),
+			newTyped: func() any { return new([]item) },
+		},
+		{name: "generic array", schema: `{"type":"array","items":"long"}`, value: make([]int64, items), newTyped: func() any { return new(any) }},
+		{name: "map", schema: `{"type":"map","values":"long"}`, value: entries, newTyped: func() any { return new(map[string]int64) }},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := avro.MustParse(test.schema)
+			data, err := largeBlock().Marshal(schema, test.value)
+			require.NoError(t, err)
+
+			// A stream of unknown length cannot trust the count, so it grows step by step and allocates more.
+			stepByStep := allocatedBytes(func() {
+				require.NoError(t, avro.NewDecoderForSchema(schema, iotest.OneByteReader(bytes.NewReader(data))).Decode(test.newTyped()))
+			})
+			allocated := allocatedBytes(func() {
+				require.NoError(t, avro.Unmarshal(schema, data, test.newTyped()))
+			})
+
+			assert.Less(t, allocated, stepByStep*3/4)
 		})
 	}
 }

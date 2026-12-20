@@ -73,9 +73,9 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 			return
 		}
 
-		// Grow in bounded chunks so a forged count cannot allocate ahead of the input.
+		// Grow by what the input backs so a forged count cannot allocate ahead of it.
 		for end := size + l; size < end; {
-			next := size + min(end-size, d.chunk)
+			next := size + r.allocItems(end-size, d.chunk, d.item.minWireSize)
 			sliceType.UnsafeGrow(ptr, next)
 			for ; size < next; size++ {
 				d.decoder.Decode(sliceType.UnsafeGetIndex(ptr, size), r)

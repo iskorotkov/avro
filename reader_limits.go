@@ -9,7 +9,8 @@ import (
 )
 
 const (
-	// maxBlockPrealloc caps how many items a block header may allocate before they are decoded.
+	// maxBlockPrealloc caps how many items a block header may allocate before they are decoded,
+	// unless its count was checked against the remaining input.
 	maxBlockPrealloc = 4096
 
 	// maxBlockPreallocBytes caps the memory a block header, or a fixed value on a stream, may allocate before its input is read.
@@ -119,7 +120,12 @@ func (r *Reader) allowArrayBlock(n int, item itemShape) bool {
 func (r *Reader) allowMapBlock(n int, value itemShape) bool {
 	const op = "decode map"
 	return r.charge(&r.limits.mapElem, n, r.cfg.getMaxMapAllocSize(), op, ErrMaxMapAllocSize) &&
-		r.allowBlock(op, n, saturatingAdd(1, value.minWireSize))
+		r.allowBlock(op, n, mapEntryWireSize(value))
+}
+
+// mapEntryWireSize returns a lower bound on the input bytes one map entry takes: its key and its value.
+func mapEntryWireSize(value itemShape) int {
+	return saturatingAdd(1, value.minWireSize)
 }
 
 // allowBlock checks the input n items of at least minWireSize bytes take against the remaining input.
@@ -183,6 +189,16 @@ func (r *Reader) shareLimits(rr *Reader, fn func()) {
 // offset returns the number of input bytes read.
 func (r *Reader) offset() int {
 	return r.loaded + r.head
+}
+
+// allocItems returns how many of the left items of an allowed block to allocate in one step. A count checked against
+// the remaining input is backed by it, as the same input filled with the smallest valid items would be, so all of them
+// are allocated at once. Any other count grows by at most chunk items as they are decoded.
+func (r *Reader) allocItems(left, chunk, minWireSize int) int {
+	if minWireSize > 0 && r.remainingInput() >= 0 {
+		return left
+	}
+	return min(left, chunk)
 }
 
 // preallocItems returns how many items of elemSize bytes a block may allocate before they are decoded.

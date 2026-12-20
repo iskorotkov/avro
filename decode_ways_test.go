@@ -2,8 +2,11 @@ package avro_test
 
 import (
 	"bytes"
+	"io"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/stretchr/testify/assert"
@@ -14,11 +17,15 @@ import (
 type decodeOutcome struct {
 	way   string
 	value any
-	err   error
+	// generic marks a value decoded without a Go type, which is the same on every such path.
+	generic bool
+	// unknownLength marks a path that cannot tell how much input is left.
+	unknownLength bool
+	err           error
 }
 
 // decodeAllWays decodes data with api into a typed value from newTyped, a generic value, a stream and
-// ReadNext, and skips it as a record with no wanted fields.
+// ReadNext, typed and generic from a stream of unknown length, and skips it as a record with no wanted fields.
 func decodeAllWays(api avro.API, schema avro.Schema, newTyped func() any, data []byte) []decodeOutcome {
 	typed := newTyped()
 	typedErr := api.Unmarshal(schema, data, typed)
@@ -32,13 +39,26 @@ func decodeAllWays(api avro.API, schema avro.Schema, newTyped func() any, data [
 	r := avro.NewReader(nil, 0, avro.WithReaderConfig(api)).Reset(data)
 	next := r.ReadNext(schema)
 
+	unsized := newTyped()
+	unsizedErr := api.NewDecoder(schema, hideLength(data)).Decode(unsized)
+
+	var unsizedGeneric any
+	unsizedGenericErr := api.NewDecoder(schema, hideLength(data)).Decode(&unsizedGeneric)
+
 	return []decodeOutcome{
 		{way: "typed", value: typed, err: typedErr},
-		{way: "generic", value: generic, err: genericErr},
+		{way: "generic", value: generic, generic: true, err: genericErr},
 		{way: "stream", value: stream, err: streamErr},
-		{way: "ReadNext", value: next, err: r.Error},
+		{way: "ReadNext", value: next, generic: true, err: r.Error},
+		{way: "stream of unknown length", value: unsized, unknownLength: true, err: unsizedErr},
+		{way: "generic from a stream of unknown length", value: unsizedGeneric, generic: true, unknownLength: true, err: unsizedGenericErr},
 		{way: "skip", err: api.Unmarshal(schema, data, &struct{}{})},
 	}
+}
+
+// hideLength reads data one byte at a time and hides its length, as a network stream would.
+func hideLength(data []byte) io.Reader {
+	return iotest.OneByteReader(bytes.NewReader(data))
 }
 
 // edgeEmpty decodes an empty record.
@@ -271,13 +291,76 @@ func TestDecoder_ValidEdgeCasesDecodeAlikeEveryWay(t *testing.T) {
 			outcomes := decodeAllWays(avro.DefaultConfig, schema, test.newTyped, test.data)
 			for _, o := range outcomes {
 				require.NoError(t, o.err, o.way)
-				if o.way == "generic" || o.way == "ReadNext" {
+				if o.generic {
 					assert.Equal(t, test.want, o.value, o.way)
 				}
 			}
 
 			target := fuzzTarget{schema: schema, newTyped: test.newTyped}
 			checkDecodeAgreement(t, avro.DefaultConfig, target, outcomes)
+		})
+	}
+}
+
+// TestDecoder_LargeValidDataDecodesEveryWay decodes valid data larger than every built-in step and budget with the
+// default limits, which hostile data must not pass and valid data must.
+func TestDecoder_LargeValidDataDecodesEveryWay(t *testing.T) {
+	defer ConfigTeardown()
+
+	// More items than `Config.MaxValuesWithoutInput` allows without input, in one block.
+	const items = 1<<20 + 1
+
+	type flagged struct {
+		A bool `avro:"a"`
+		N any  `avro:"n"`
+	}
+
+	entries := make(map[string]int64, items/8)
+	for i := range items / 8 {
+		entries[strconv.Itoa(i)] = int64(i)
+	}
+
+	tests := []struct {
+		name      string
+		fieldType string
+		value     any
+		newTyped  func() any
+	}{
+		{
+			name:      "array of longs",
+			fieldType: `{"type":"array","items":"long"}`,
+			value:     make([]int64, items),
+			newTyped:  func() any { return &struct{ F []int64 }{} },
+		},
+		{
+			name:      "array of nulls chosen in a union",
+			fieldType: `{"type":"array","items":["null","long"]}`,
+			value:     make([]*int64, items),
+			newTyped:  func() any { return &struct{ F []*int64 }{} },
+		},
+		{
+			name:      "array of records ending in a null",
+			fieldType: `{"type":"array","items":{"type":"record","name":"Item","fields":[{"name":"a","type":"boolean"},{"name":"n","type":"null"}]}}`,
+			value:     make([]flagged, items),
+			newTyped:  func() any { return &struct{ F []flagged }{} },
+		},
+		{
+			name:      "map of longs",
+			fieldType: `{"type":"map","values":"long"}`,
+			value:     entries,
+			newTyped:  func() any { return &struct{ F map[string]int64 }{} },
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := recordOf(test.fieldType)
+			data, err := largeBlock().Marshal(schema, map[string]any{"F": test.value})
+			require.NoError(t, err)
+
+			for _, o := range decodeAllWays(avro.DefaultConfig, schema, test.newTyped, data) {
+				assert.NoError(t, o.err, o.way)
+			}
 		})
 	}
 }
