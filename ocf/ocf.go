@@ -38,6 +38,16 @@ var (
 	]
 }`)
 
+	// headerBodySchema is HeaderSchema without the magic, which readHeader checks before it decodes the rest.
+	headerBodySchema = avro.MustParse(`{
+	"type": "record",
+	"name": "org.apache.avro.file.HeaderBody",
+	"fields": [
+		{"name": "meta", "type": {"type": "map", "values": "bytes"}},
+		{"name": "sync", "type": {"type": "fixed", "name": "Sync", "size": 16}}
+	]
+}`)
+
 	// DefaultSchemaMarshaler calls the schema's String() method, to produce
 	// a "canonical" schema.
 	DefaultSchemaMarshaler = defaultMarshalSchema
@@ -662,15 +672,25 @@ type ocfHeader struct {
 }
 
 func readHeader(reader *avro.Reader, schemaCache *avro.SchemaCache, codecOpts codecOptions) (*ocfHeader, error) {
-	var h Header
-	reader.ReadVal(HeaderSchema, &h)
+	// The magic is checked before the metadata map is decoded: the map decoder allocates for the entry count the input claims, and input that is not a container file can claim any count.
+	var magic [4]byte
+	reader.Read(magic[:])
+	if reader.Error != nil {
+		return nil, fmt.Errorf("unexpected error: Magic: %w", reader.Error)
+	}
+	if magic != magicBytes {
+		return nil, errors.New("invalid avro file")
+	}
+
+	var h struct {
+		Meta map[string][]byte `avro:"meta"`
+		Sync [16]byte          `avro:"sync"`
+	}
+	reader.ReadVal(headerBodySchema, &h)
 	if reader.Error != nil {
 		return nil, fmt.Errorf("unexpected error: %w", reader.Error)
 	}
 
-	if h.Magic != magicBytes {
-		return nil, errors.New("invalid avro file")
-	}
 	schema, err := avro.ParseBytesWithCache(h.Meta[schemaKey], "", schemaCache)
 	if err != nil {
 		return nil, err

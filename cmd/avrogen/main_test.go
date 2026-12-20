@@ -460,3 +460,12 @@ func TestParseInitialisms(t *testing.T) {
 		})
 	}
 }
+
+func TestAvroGen_PrintsVersion(t *testing.T) {
+	var stdout bytes.Buffer
+
+	got := realMain([]string{"avrogen", "--version"}, &stdout, io.Discard)
+
+	assert.Equal(t, 0, got)
+	assert.Regexp(t, `^avrogen \S+\n$`, stdout.String())
+}

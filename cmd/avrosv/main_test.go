@@ -124,3 +124,12 @@ func TestAvroSv_Verbose(t *testing.T) {
 		})
 	}
 }
+
+func TestAvroSv_PrintsVersion(t *testing.T) {
+	var stdout bytes.Buffer
+
+	got := realMain([]string{"avrosv", "--version"}, &stdout, io.Discard)
+
+	assert.Equal(t, 0, got)
+	assert.Regexp(t, `^avrosv \S+\n$`, stdout.String())
+}
