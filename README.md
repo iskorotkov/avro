@@ -29,6 +29,12 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 - **Bug fix:** `time.Duration` values are now rejected for `local-timestamp-*` schemas instead of being silently encoded as raw nanoseconds
 - **Bug fix:** registered missing logical types for local timestamps (`local-timestamp-millis`, `local-timestamp-micros`), which caused decoding errors
 - **Bug fix:** fixed enum type duplication in Go code generation (`avrogen`)
+- **Security:** decoding rejects hostile payloads: nesting of recursive records is limited by the new `Config.MaxDepth` (default 10000, negative disables it, also applied when encoding, which rejects cyclic values), array and map counts are checked against the remaining input and allocated in bounded chunks, values built without reading input (nulls, empty records, field defaults) are limited by the new `Config.MaxValuesWithoutInput`, fixed values are checked against the remaining input before they are allocated, decoding stops at the first error, and skipped fields and `Reader.ReadNext` obey the same limits
+- **Breaking:** `Config.MaxSliceAllocSize` and `Config.MaxMapAllocSize` now limit the total number of array elements or map entries in one decoded value, counted over every array or map read from the input, including skipped fields, instead of the length of each array or map on its own; field defaults now count toward these limits, and a default that breaks one fails decoding instead of leaving the field empty; a value that builds more than 1,048,576 values that take no bytes, such as nulls, empty records and field defaults, beyond four for each byte it reads now fails with `ErrMaxValuesWithoutInput` unless `Config.MaxValuesWithoutInput` is raised
+- **Bug fix:** `Unmarshal`, `Decoder.Decode` and `Reader.ReadNext` return an error wrapping `io.ErrUnexpectedEOF` when the input ends inside a value instead of silently returning a partially filled value; `Decoder.Decode` still returns `io.EOF` at a clean value boundary; `Reader.ReadBytes` and `Reader.ReadString` return `nil`/`""` when they fail, and `soe` `DecodeUnverified` fails with `io.ErrUnexpectedEOF` when the payload after the header is empty or truncated
+- **Bug fix:** a union branch index outside the `int` range fails with `unknown union type` on every decode path instead of being truncated to a valid branch; before, only `Reader.ReadNext` rejected it
+- **Bug fix:** an enum symbol index outside the `int` range fails with `unknown enum symbol` on every decode path instead of being truncated to a valid symbol
+- **Feature:** limit violations can be matched with `errors.Is` against the exported `ErrMaxDepth`, `ErrMaxSliceAllocSize`, `ErrMaxMapAllocSize`, `ErrMaxByteSliceSize` and `ErrMaxValuesWithoutInput`; an array or map count that cannot fit in the remaining input is reported as truncated input, wrapping `io.ErrUnexpectedEOF`
 - **Go 1.26+ required:** minimum Go version raised to 1.26; codebase updated to use latest Go idioms
 - **CI updated:** tested on Go 1.26 and 1.27; tools (golangci-lint, gotestsum) pinned via `go.mod` `tool` directive
 - **19.5% decode speedup on internally used benchmark:** optimized inlining and bounds checks in number parsing; iskorotkov/avro now decodes at 118.6 ns/op vs hamba/avro's 147.3 ns/op (Apple M4 Pro, zero allocations)
@@ -234,11 +240,17 @@ The type conversion for decoding will receive the decoded value with a data type
 
 #### Untrusted Input
 
-When processing untrusted Avro data, it is important to configure protection against Denial of Service (DoS) attacks. The library provides three configuration options to limit resource allocation:
+When processing untrusted Avro data, it is important to configure protection against Denial of Service (DoS) attacks. The library provides these configuration options to limit resource allocation:
 
 - `Config.MaxByteSliceSize` - Restricts the maximum size of `bytes` and `string` types (default: `1MiB`)
-- `Config.MaxSliceAllocSize` - Limits the maximum size of slice allocations (default: unlimited)
-- `Config.MaxMapAllocSize` - Limits the maximum size of map allocations (default: unlimited)
+- `Config.MaxSliceAllocSize` - Limits the total number of array elements in one decoded value (default: unlimited)
+- `Config.MaxMapAllocSize` - Limits the total number of map entries in one decoded value (default: unlimited)
+- `Config.MaxDepth` - Limits how deeply recursive records (such as linked lists and trees) nest when decoding and encoding (default: `10000`, negative disables)
+- `Config.MaxValuesWithoutInput` - Limits the values that take no bytes, such as nulls, empty records and field defaults, that one decoded value builds; each byte the value has read allows four more (default: `1048576`, negative disables)
+
+Independently of these options, array and map counts must fit in the remaining input when it is known (byte slices, `bytes.Reader`, `bytes.Buffer`, `strings.Reader`), allocation grows in chunks as items are decoded, and a fixed value must fit in the remaining input before it is allocated.
+
+`MaxSliceAllocSize`, `MaxMapAllocSize` and `MaxValuesWithoutInput` are budgets per decoded value: all arrays (or maps) inside one value, including skipped fields and field defaults, share them, and the budget is reset for the next value.
 
 For comprehensive security considerations and configuration requirements, please refer to [SECURITY.md](SECURITY.md).
 

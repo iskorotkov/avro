@@ -37,9 +37,41 @@ decoder, err := avro.NewDecoder(schema, untrustedReader)
 
 1. **MaxByteSliceSize**: Controls the maximum size of individual `bytes` or `string` values. Default: 1 MiB. Set to -1 to disable (not recommended for untrusted input).
 
-2. **MaxSliceAllocSize**: Controls the maximum length of an individual array. Default: unlimited. Set this to a reasonable value based on your expected data size.
+2. **MaxSliceAllocSize**: Controls the total number of array elements in one decoded value, summed over all arrays it contains (including skipped fields and field defaults). Default: unlimited. Set this to a reasonable value based on your expected data size.
 
-3. **MaxMapAllocSize**: Controls the maximum capacity of an individual map. Default: unlimited. Set this to a reasonable value based on your expected data size.
+3. **MaxMapAllocSize**: Controls the total number of map entries in one decoded value, summed over all maps it contains (including skipped fields and field defaults). Default: unlimited. Set this to a reasonable value based on your expected data size.
+
+4. **MaxDepth**: Controls how many values of recursive record types (records that can contain themselves, such as linked lists or trees) may nest inside each other. Default: 10000. Zero selects the default; a negative value disables the limit, which lets deep or hostile input exhaust the stack and crash the process. Deeper data fails to decode, and cyclic Go values fail to encode. Non-recursive schemas are not affected because their nesting is fixed by the schema.
+
+5. **MaxValuesWithoutInput**: Controls how many values that take no bytes one decoded value may build: nulls, empty records and fixed values of size zero, and field defaults, which count what each use builds: nothing when a null or a plain number or string fills a struct field (a string shares the bytes of the default), each value when decoded generically, and each byte of the bytes and fixed values they copy, and of strings decoded into other types. The value itself and each array item, map value and union branch are counted as they start, and each byte the value has read by then allows four more, so data with a few nulls and defaults among its bytes decodes far beyond the limit, while a few bytes cannot build unbounded data. Default: 1,048,576. Zero selects the default; a negative value disables the limit, which lets a few bytes of hostile input build unbounded data.
+
+## Built-in Protections
+
+These checks always apply and need no configuration:
+
+- An array or map block count must fit in the remaining input, assuming each item takes the minimum number of bytes its schema allows. A `bytes` or `string` length must fit in the remaining input as well. The remaining input is known when decoding a byte slice, a `*bytes.Reader`, `*bytes.Buffer` or `*strings.Reader`, or an OCF data block; other readers are treated as streams.
+- Slices and maps are pre-allocated for at most 4096 items, and at most 1 MiB, and grow as items are actually decoded, so a forged count on a stream cannot allocate ahead of the data.
+- A fixed value must fit in the remaining input before it is allocated; on a stream it grows as its bytes arrive.
+- Decoding stops at the first error, so truncated or corrupt input fails fast.
+- The limits above also apply to fields skipped because the target struct lacks them and to `Reader.ReadNext`. `Reader.ReadArrayCB` and `Reader.ReadMapCB` stream items to a callback without allocating, so they skip the element totals; `ReadMapCB` still checks map counts against the remaining input, while `ReadArrayCB` leaves validating counts to the callback because its items may have no wire representation.
+
+## Truncated Input
+
+`Unmarshal`, `Decoder.Decode` and `Reader.ReadNext` return an error wrapping `io.ErrUnexpectedEOF` when the input ends inside a value. Earlier versions returned `nil` and left the target partially filled. `Decoder.Decode` and `Reader.ReadNext` still return `io.EOF` when the input ends cleanly between values; `ReadNext` does so for every schema, including ones whose values take no bytes, such as `null`. `Reader.ReadArrayCB` and `Reader.ReadMapCB` report input that ends inside an item, or before the empty block that ends the array or map, as `io.ErrUnexpectedEOF`. `Reader.ReadBytes` and `Reader.ReadString` return `nil` and `""` when they fail instead of a partially read value.
+
+## Matching Limit Errors
+
+Every configurable limit violation wraps an exported sentinel, so callers can tell hostile input apart from other failures with `errors.Is`:
+
+| Sentinel | Reported when |
+| --- | --- |
+| `avro.ErrMaxDepth` | recursive values nest deeper than `MaxDepth` (decoding and encoding) |
+| `avro.ErrMaxSliceAllocSize` | a value holds more array elements than `MaxSliceAllocSize` |
+| `avro.ErrMaxMapAllocSize` | a value holds more map entries than `MaxMapAllocSize` |
+| `avro.ErrMaxByteSliceSize` | a `bytes` or `string` value is longer than `MaxByteSliceSize` |
+| `avro.ErrMaxValuesWithoutInput` | a value builds more values without reading input than `MaxValuesWithoutInput` |
+
+An array or map count, or a fixed value, that cannot fit in the remaining input is reported like any other truncated input, with an error wrapping `io.ErrUnexpectedEOF`.
 
 ## Decoding untrusted OCF (Object Container Files)
 
@@ -69,4 +101,4 @@ Both caps default to unlimited for backward compatibility. **For untrusted input
 
 ### Reading OCF metadata (header)
 
-The OCF header itself contains a `map<string, bytes>` of arbitrary metadata, parsed *before* any data block — and therefore before any of the block-level caps above can apply. It is bounded only by `MaxByteSliceSize` and `MaxMapAllocSize` from the value-decoder config. `MaxMapAllocSize` defaults to effectively unbounded (`1<<48` on 64-bit platforms), so a hostile header declaring a huge entry count can OOM the decoder before a single block is read. **For untrusted input you must** pass `WithDecoderConfig` a frozen `avro.Config` that sets `MaxMapAllocSize` (and `MaxByteSliceSize`) to sane values, in addition to the OCF-specific caps above.
+The OCF header itself contains a `map<string, bytes>` of arbitrary metadata, parsed *before* any data block — and therefore before any of the block-level caps above can apply. It is bounded only by `MaxByteSliceSize` and `MaxMapAllocSize` from the value-decoder config. `MaxMapAllocSize` defaults to effectively unbounded (`1<<48` on 64-bit platforms). The header map is pre-allocated for at most 4096 entries, so a forged entry count alone no longer allocates ahead of the data, but a large header that really contains that many entries is still accepted. **For untrusted input you must** pass `WithDecoderConfig` a frozen `avro.Config` that sets `MaxMapAllocSize` (and `MaxByteSliceSize`) to sane values, in addition to the OCF-specific caps above.
