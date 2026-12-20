@@ -586,6 +586,8 @@ type RecordSchema struct {
 	isError bool
 	fields  []*Field
 	doc     string
+
+	facts lazy[recordFacts]
 }
 
 // NewRecordSchema creates a new record schema instance.
@@ -1091,7 +1093,8 @@ type ArraySchema struct {
 	fingerprinter
 	cacheFingerprinter
 
-	items Schema
+	items     Schema
+	itemShape lazy[itemShape]
 }
 
 // NewArraySchema creates an array schema instance.
@@ -1161,7 +1164,8 @@ type MapSchema struct {
 	fingerprinter
 	cacheFingerprinter
 
-	values Schema
+	values     Schema
+	valueShape lazy[itemShape]
 }
 
 // NewMapSchema creates a map schema instance.
@@ -1230,7 +1234,8 @@ type UnionSchema struct {
 	fingerprinter
 	cacheFingerprinter
 
-	types Schemas
+	types        Schemas
+	branchValues lazy[[]int]
 }
 
 // NewUnionSchema creates a union schema instance.

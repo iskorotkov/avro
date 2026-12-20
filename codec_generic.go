@@ -3,12 +3,29 @@ package avro
 import (
 	"errors"
 	"math/big"
+	"reflect"
 	"time"
 
 	"github.com/modern-go/reflect2"
 )
 
 func genericDecode(typ reflect2.Type, dec ValDecoder, r *Reader) any {
+	// A byte array holds a fixed value, checked against the input before the array is made so a short input cannot
+	// make it allocate. A stream of unknown length is read in steps first.
+	if typ.Kind() == reflect.Array {
+		size := typ.Type1().Len()
+		switch rem := r.remainingInput(); {
+		case rem < 0:
+			b := r.readFixed(size)
+			if r.Error != nil {
+				return nil
+			}
+			return byteSliceToArray(b, size)
+		case size > rem:
+			r.reportTruncated("read fixed", "fixed size exceeds remaining input")
+			return nil
+		}
+	}
 	ptr := typ.UnsafeNew()
 	dec.Decode(ptr, r)
 	if r.Error != nil {
@@ -116,8 +133,7 @@ func genericReceiver(schema Schema) (reflect2.Type, error) {
 				return reflect2.TypeOf(v), nil
 			}
 		}
-		v := byteSliceToArray(make([]byte, fixed.Size()), fixed.Size())
-		return reflect2.TypeOf(v), nil
+		return reflect2.Type2(reflect.ArrayOf(fixed.Size(), byteType)), nil
 	default:
 		// This should not be possible.
 		return nil, errors.New("dynamic receiver not found for schema " + schemaName)

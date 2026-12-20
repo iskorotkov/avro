@@ -38,14 +38,21 @@ func createEncoderOfArray(e *encoderContext, schema *ArraySchema, typ reflect2.T
 
 func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValDecoder {
 	sliceType := typ.(*reflect2.UnsafeSliceType)
-	decoder := decoderOfType(d, arr.Items(), sliceType.Elem())
+	decoder := chargeOnStart("decode array", arr.item().valuesWithoutInput, decoderOfType(d, arr.Items(), sliceType.Elem()))
 
-	return &arrayDecoder{typ: sliceType, decoder: decoder}
+	return &arrayDecoder{
+		typ:     sliceType,
+		decoder: decoder,
+		item:    arr.item(),
+		chunk:   preallocItems(sliceType.Elem().Type1().Size()),
+	}
 }
 
 type arrayDecoder struct {
 	typ     *reflect2.UnsafeSliceType
 	decoder ValDecoder
+	item    itemShape
+	chunk   int
 }
 
 func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
@@ -62,21 +69,20 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 			break
 		}
 
-		start := size
-		if l > r.cfg.getMaxSliceAllocSize()-size {
-			r.ReportError("decode array", "size is greater than `Config.MaxSliceAllocSize`")
+		if !r.allowArrayBlock(l, d.item) {
 			return
 		}
-		size += l
 
-		sliceType.UnsafeGrow(ptr, size)
-
-		for i := start; i < size; i++ {
-			elemPtr := sliceType.UnsafeGetIndex(ptr, i)
-			d.decoder.Decode(elemPtr, r)
-			if r.Error != nil {
-				r.Error = fmt.Errorf("reading %s: %w", d.typ.String(), r.Error)
-				return
+		// Grow in bounded chunks so a forged count cannot allocate ahead of the input.
+		for end := size + l; size < end; {
+			next := size + min(end-size, d.chunk)
+			sliceType.UnsafeGrow(ptr, next)
+			for ; size < next; size++ {
+				d.decoder.Decode(sliceType.UnsafeGetIndex(ptr, size), r)
+				if r.Error != nil {
+					r.Error = fmt.Errorf("reading %s: %w", d.typ.String(), r.Error)
+					return
+				}
 			}
 		}
 	}
@@ -107,7 +113,7 @@ func (e *arrayEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	blockLength := e.blockLength
 	length := e.typ.UnsafeLengthOf(ptr)
 
-	for i := 0; i < length; i += blockLength {
+	for i := 0; i < length && w.Error == nil; i += blockLength {
 		w.WriteBlockCB(func(w *Writer) int64 {
 			count := int64(0)
 			for j := i; j < i+blockLength && j < length; j++ {

@@ -11,17 +11,17 @@ import (
 	"github.com/modern-go/reflect2"
 )
 
-func createDecoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
+func createDecoderOfRecord(d *decoderContext, schema *RecordSchema, typ reflect2.Type) ValDecoder {
 	switch typ.Kind() {
 	case reflect.Struct:
-		return decoderOfStruct(d, schema, typ)
+		return nestDecoderIfRecursive(schema, decoderOfStruct(d, schema, typ))
 
 	case reflect.Map:
 		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
 			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
 			break
 		}
-		return decoderOfRecord(d, schema, typ)
+		return nestDecoderIfRecursive(schema, decoderOfRecord(d, schema, typ))
 
 	case reflect.Pointer:
 		return decoderOfPtr(d, schema, typ)
@@ -38,14 +38,14 @@ func createDecoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) 
 func createEncoderOfRecord(e *encoderContext, schema *RecordSchema, typ reflect2.Type) ValEncoder {
 	switch typ.Kind() {
 	case reflect.Struct:
-		return encoderOfStruct(e, schema, typ)
+		return nestEncoderIfRecursive(schema, encoderOfStruct(e, schema, typ))
 
 	case reflect.Map:
 		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
 			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
 			break
 		}
-		return encoderOfRecord(e, schema, typ)
+		return nestEncoderIfRecursive(schema, encoderOfRecord(e, schema, typ))
 
 	case reflect.Pointer:
 		return encoderOfPtr(e, schema, typ)
@@ -135,6 +135,9 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		// Skip case
 		if field.field == nil {
 			field.decoder.Decode(nil, r)
+			if r.Error != nil {
+				return
+			}
 			continue
 		}
 
@@ -157,11 +160,11 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		}
 		field.decoder.Decode(fieldPtr, r)
 
-		if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-			for _, step := range field.field {
-				r.Error = fmt.Errorf("%s: %w", step.field.Name(), r.Error)
-				return
+		if r.Error != nil {
+			if !errors.Is(r.Error, io.EOF) {
+				r.Error = fmt.Errorf("%s: %w", field.field[0].field.Name(), r.Error)
 			}
+			return
 		}
 	}
 }
@@ -320,15 +323,17 @@ func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	for _, field := range d.fields {
 		elemPtr := d.elemType.UnsafeNew()
 		field.decoder.Decode(elemPtr, r)
+		if r.Error != nil {
+			if !errors.Is(r.Error, io.EOF) {
+				r.Error = fmt.Errorf("%v: %w", d.mapType, r.Error)
+			}
+			return
+		}
 		if field.skip {
 			continue
 		}
 
 		d.mapType.UnsafeSetIndex(ptr, reflect2.PtrOf(field), elemPtr)
-	}
-
-	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.Error = fmt.Errorf("%v: %w", d.mapType, r.Error)
 	}
 }
 

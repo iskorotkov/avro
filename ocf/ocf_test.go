@@ -1708,3 +1708,37 @@ func TestDecoder_BlockSizeOutOfRange(t *testing.T) {
 		})
 	}
 }
+
+func TestDecoder_ForgedBlockCountExceedsRemainingInput(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+		got    any
+	}{
+		{name: "array", schema: `{"type":"array","items":"long"}`, got: new([]int64)},
+		{name: "map", schema: `{"type":"map","values":"long"}`, got: new(map[string]int64)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// The block holds one value: a count of a million items with none of them following.
+			w := avro.NewWriter(nil, 0)
+			w.WriteLong(1_000_000)
+			buf := &bytes.Buffer{}
+			enc, err := ocf.NewEncoder(test.schema, buf)
+			require.NoError(t, err)
+			_, err = enc.Write(w.Buffer())
+			require.NoError(t, err)
+			require.NoError(t, enc.Close())
+
+			dec, err := ocf.NewDecoder(buf)
+			require.NoError(t, err)
+			require.True(t, dec.HasNext())
+
+			err = dec.Decode(test.got)
+
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			assert.ErrorContains(t, err, "block count exceeds remaining input")
+		})
+	}
+}

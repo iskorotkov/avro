@@ -25,6 +25,7 @@ type Writer struct {
 	out     io.Writer
 	buf     []byte
 	scratch []byte
+	nest    nesting
 	Error   error
 }
 
@@ -45,6 +46,16 @@ func NewWriter(out io.Writer, bufSize int, opts ...WriterFunc) *Writer {
 func (w *Writer) Reset(out io.Writer) {
 	w.out = out
 	w.buf = w.buf[:0]
+}
+
+// enterNested opens one more nesting level of a recursive record, as nesting.enter describes.
+func (w *Writer) enterNested() bool {
+	return w.nest.enter(w.cfg.getMaxDepth(), &w.Error, "encode")
+}
+
+// leaveNested closes a nesting level, as nesting.leave describes.
+func (w *Writer) leaveNested() {
+	w.nest.leave(&w.Error)
 }
 
 // Buffered returns the number of buffered bytes.

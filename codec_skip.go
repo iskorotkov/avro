@@ -11,6 +11,9 @@ func createSkipDecoder(schema Schema) ValDecoder {
 
 func createSkipDecoderWithCache(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
 	switch schema.Type() {
+	case Null:
+		return &nullCodec{}
+
 	case Boolean:
 		return &boolSkipDecoder{}
 
@@ -40,7 +43,7 @@ func createSkipDecoderWithCache(schema Schema, cache map[[32]byte]ValDecoder) Va
 
 		deferred := &deferDecoder{}
 		cache[fingerprint] = deferred
-		deferred.decoder = skipDecoderOfRecord(schema, cache)
+		deferred.decoder = nestDecoderIfRecursive(schema.(*RecordSchema), skipDecoderOfRecord(schema, cache))
 		return deferred.decoder
 
 	case Ref:
@@ -51,7 +54,7 @@ func createSkipDecoderWithCache(schema Schema, cache map[[32]byte]ValDecoder) Va
 		return createSkipDecoderWithCache(ref, cache)
 
 	case Enum:
-		return &enumSkipDecoder{symbols: schema.(*EnumSchema).Symbols()}
+		return &enumSkipDecoder{enum: schema.(*EnumSchema)}
 
 	case Array:
 		return skipDecoderOfArray(schema, cache)
@@ -132,28 +135,35 @@ type recordSkipDecoder struct {
 func (d *recordSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 	for _, decoder := range d.decoders {
 		decoder.Decode(nil, r)
+		if r.Error != nil {
+			return
+		}
 	}
 }
 
 type enumSkipDecoder struct {
-	symbols []string
+	enum *EnumSchema
 }
 
 func (c *enumSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
-	r.SkipInt()
+	if _, ok := r.readEnumSymbol(c.enum); !ok {
+		r.ReportError("skip enum", "unknown enum symbol")
+	}
 }
 
 func skipDecoderOfArray(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
 	arr := schema.(*ArraySchema)
-	decoder := createSkipDecoderWithCache(arr.Items(), cache)
+	decoder := chargeOnStart("decode array", arr.item().valuesWithoutInput, createSkipDecoderWithCache(arr.Items(), cache))
 
 	return &sliceSkipDecoder{
 		decoder: decoder,
+		item:    arr.item(),
 	}
 }
 
 type sliceSkipDecoder struct {
 	decoder ValDecoder
+	item    itemShape
 }
 
 func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
@@ -168,10 +178,14 @@ func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 			continue
 		}
 
+		if !r.allowArrayBlock(l, d.item) {
+			return
+		}
+
 		for range l {
 			d.decoder.Decode(nil, r)
 			if r.Error != nil {
-				break
+				return
 			}
 		}
 	}
@@ -179,15 +193,17 @@ func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 
 func skipDecoderOfMap(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
 	m := schema.(*MapSchema)
-	decoder := createSkipDecoderWithCache(m.Values(), cache)
+	decoder := chargeOnStart("decode map", m.value().valuesWithoutInput, createSkipDecoderWithCache(m.Values(), cache))
 
 	return &mapSkipDecoder{
 		decoder: decoder,
+		value:   m.value(),
 	}
 }
 
 type mapSkipDecoder struct {
 	decoder ValDecoder
+	value   itemShape
 }
 
 func (d *mapSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
@@ -202,11 +218,15 @@ func (d *mapSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 			continue
 		}
 
+		if !r.allowMapBlock(l, d.value) {
+			return
+		}
+
 		for range l {
 			r.SkipString()
 			d.decoder.Decode(nil, r)
 			if r.Error != nil {
-				break
+				return
 			}
 		}
 	}
@@ -217,9 +237,6 @@ func skipDecoderOfUnion(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder
 
 	decoders := make([]ValDecoder, len(union.Types()))
 	for i, typ := range union.Types() {
-		if typ.Type() == Null {
-			continue
-		}
 		decoders[i] = createSkipDecoderWithCache(typ, cache)
 	}
 
@@ -237,11 +254,6 @@ type unionSkipDecoder struct {
 func (d *unionSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 	idx, resSchema := getUnionSchema(d.schema, r)
 	if resSchema == nil {
-		return
-	}
-
-	// Null branches have no decoder and no payload.
-	if d.decoders[idx] == nil {
 		return
 	}
 

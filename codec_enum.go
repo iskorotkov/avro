@@ -46,9 +46,7 @@ type enumCodec struct {
 }
 
 func (c *enumCodec) Decode(ptr unsafe.Pointer, r *Reader) {
-	i := int(r.ReadInt())
-
-	symbol, ok := c.enum.Symbol(i)
+	symbol, ok := r.readEnumSymbol(c.enum)
 	if !ok {
 		r.ReportError("decode enum symbol", "unknown enum symbol")
 		return
@@ -74,9 +72,7 @@ type enumTextMarshalerCodec struct {
 }
 
 func (c *enumTextMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
-	i := int(r.ReadInt())
-
-	symbol, ok := c.enum.Symbol(i)
+	symbol, ok := r.readEnumSymbol(c.enum)
 	if !ok {
 		r.ReportError("decode enum symbol", "unknown enum symbol")
 		return

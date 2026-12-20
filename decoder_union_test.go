@@ -25,6 +25,42 @@ func TestDecoder_UnionInvalidType(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestDecoder_UnionIndexIsCheckedTheSameOnEveryPath(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(`{"type":"record","name":"R","fields":[{"name":"u","type":["null","int","string"]}]}`)
+	newTyped := func() any {
+		return &struct {
+			U any `avro:"u"`
+		}{}
+	}
+
+	tests := []struct {
+		name    string
+		data    []byte
+		wantErr bool
+	}{
+		{name: "first branch", data: []byte{0x00}},
+		{name: "first branch as a padded varint", data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x00}},
+		{name: "past the last branch", data: []byte{0x06}, wantErr: true},
+		{name: "negative", data: []byte{0x01}, wantErr: true},
+		{name: "zero in the low 32 bits", data: []byte{0x80, 0x80, 0x80, 0x80, 0x30}, wantErr: true},
+		{name: "above the int range", data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40}, wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, o := range decodeAllWays(avro.DefaultConfig, schema, newTyped, test.data) {
+				if test.wantErr {
+					assert.ErrorContains(t, o.err, "unknown union type", o.way)
+					continue
+				}
+				assert.NoError(t, o.err, o.way)
+			}
+		})
+	}
+}
+
 func TestDecoder_UnionMap(t *testing.T) {
 	defer ConfigTeardown()
 

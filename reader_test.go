@@ -714,8 +714,18 @@ func TestReader_ReadBytes(t *testing.T) {
 		},
 		{
 			data:    []byte(nil), // io.EOF no length
-			want:    []byte{},
+			want:    nil,
 			wantErr: require.Error,
+		},
+		{
+			data:    []byte{0x80}, // io.EOF inside the length
+			want:    nil,
+			wantErr: require.Error,
+		},
+		{
+			data:    []byte{0x00}, // Empty bytes
+			want:    []byte{},
+			wantErr: require.NoError,
 		},
 		{
 			data:    []byte{0x05, 0x03, 0xFF, 0x0A}, // Invalid bytes length
@@ -724,7 +734,7 @@ func TestReader_ReadBytes(t *testing.T) {
 		},
 		{
 			data:    []byte{0x08, 0xFF}, // io.EOF length greater then data
-			want:    []byte{0xFF, 0x0, 0x0, 0x0},
+			want:    nil,
 			wantErr: require.Error,
 		},
 	}
@@ -751,7 +761,7 @@ func TestReader_ReadBytesLargerThanMaxByteSliceSize(t *testing.T) {
 
 	_ = r.ReadBytes()
 
-	assert.Error(t, r.Error)
+	assert.ErrorIs(t, r.Error, avro.ErrMaxByteSliceSize)
 }
 
 // On 32-bit, int(1<<32 + 5) truncates to 5 and would silently bypass a
@@ -794,6 +804,78 @@ func TestReader_ReadBytesLengthExceedsPlatformInt(t *testing.T) {
 
 	assert.Nil(t, got)
 	require.ErrorContains(t, r.Error, "is too big")
+}
+
+func TestReader_ReadBytesLengthIsCheckedAgainstRemainingInput(t *testing.T) {
+	// Without MaxByteSliceSize, only the remaining input keeps a forged length from allocating.
+	avro.DefaultConfig = avro.Config{MaxByteSliceSize: -1}.Freeze()
+	defer ConfigTeardown()
+
+	forged := append(avro.EncodeIntToBytes(1<<26), 'a', 'b')
+	// Longer than the default slab, so the length is checked against the remaining input.
+	payload := bytes.Repeat([]byte{'a'}, 2000)
+	filling := append(avro.EncodeIntToBytes(len(payload)), payload...)
+	inMemory := func(data []byte) *avro.Reader { return avro.NewReader(nil, 0).Reset(data) }
+	sized := func(data []byte) *avro.Reader { return avro.NewReader(bytes.NewReader(data), 10) }
+	readBytes := func(r *avro.Reader) any { return r.ReadBytes() }
+	readString := func(r *avro.Reader) any { return r.ReadString() }
+
+	tests := []struct {
+		name    string
+		data    []byte
+		reader  func([]byte) *avro.Reader
+		read    func(*avro.Reader) any
+		want    any
+		wantErr bool
+	}{
+		{name: "bytes in memory exceeding the input", data: forged, reader: inMemory, read: readBytes, want: []byte(nil), wantErr: true},
+		{name: "bytes from sized reader exceeding the input", data: forged, reader: sized, read: readBytes, want: []byte(nil), wantErr: true},
+		{name: "string in memory exceeding the input", data: forged, reader: inMemory, read: readString, want: "", wantErr: true},
+		{name: "string from sized reader exceeding the input", data: forged, reader: sized, read: readString, want: "", wantErr: true},
+		{name: "bytes in memory filling the input", data: filling, reader: inMemory, read: readBytes, want: payload},
+		{name: "bytes from sized reader filling the input", data: filling, reader: sized, read: readBytes, want: payload},
+		{name: "string in memory filling the input", data: filling, reader: inMemory, read: readString, want: string(payload)},
+		{name: "string from sized reader filling the input", data: filling, reader: sized, read: readString, want: string(payload)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := test.reader(test.data)
+
+			got := test.read(r)
+
+			if test.wantErr {
+				require.ErrorIs(t, r.Error, io.ErrUnexpectedEOF)
+				assert.ErrorContains(t, r.Error, "exceeds remaining input")
+			} else {
+				require.NoError(t, r.Error)
+			}
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestReader_ReadBytesFromTruncatedStream(t *testing.T) {
+	tests := []struct {
+		name string
+		read func(*avro.Reader) any
+		want any
+	}{
+		{name: "bytes", read: func(r *avro.Reader) any { return r.ReadBytes() }, want: []byte(nil)},
+		{name: "string", read: func(r *avro.Reader) any { return r.ReadString() }, want: ""},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// OneByteReader hides the input length, so a length of 4 is only found too long while reading.
+			r := avro.NewReader(iotest.OneByteReader(bytes.NewReader([]byte{0x08, 0xFF})), 10)
+
+			got := test.read(r)
+
+			require.ErrorIs(t, r.Error, io.ErrUnexpectedEOF)
+			assert.Equal(t, test.want, got)
+		})
+	}
 }
 
 func TestReader_ReadString(t *testing.T) {
@@ -854,7 +936,7 @@ func TestReader_ReadString(t *testing.T) {
 		},
 		{
 			data:    []byte{0x08, 0x66}, // io.EOF length greater then data
-			want:    "\x66\x00\x00\x00",
+			want:    "",
 			wantErr: require.Error,
 		},
 	}
@@ -881,7 +963,7 @@ func TestReader_ReadStringLargerThanMaxByteSliceSize(t *testing.T) {
 
 	_ = r.ReadString()
 
-	assert.Error(t, r.Error)
+	assert.ErrorIs(t, r.Error, avro.ErrMaxByteSliceSize)
 }
 
 func TestReader_ReadStringFastPathIsntBoundToBuffer(t *testing.T) {
@@ -937,4 +1019,34 @@ func (r *delayedReader) Read(p []byte) (n int, err error) {
 	}
 
 	return copy(p, r.b), nil
+}
+
+// panickingKey panics when unmarshaling the key "boom", like a buggy user type.
+type panickingKey string
+
+func (k *panickingKey) UnmarshalText(b []byte) error {
+	if string(b) == "boom" {
+		panic("boom")
+	}
+	*k = panickingKey(b)
+	return nil
+}
+
+func TestReader_RecoveredPanicDoesNotLeakBudget(t *testing.T) {
+	schema := avro.MustParse(`{"type":"map","values":"int"}`)
+	api := avro.Config{MaxMapAllocSize: 2}.Freeze()
+	first := []byte{0x04, 0x08, 'b', 'o', 'o', 'm'}
+	second := []byte{0x04, 0x02, 'a', 0x02, 0x02, 'b', 0x04, 0x00}
+	r := avro.NewReader(bytes.NewReader(append(first, second...)), 64, avro.WithReaderConfig(api))
+
+	require.Panics(t, func() {
+		var got map[*panickingKey]int
+		r.ReadVal(schema, &got)
+	})
+
+	var got map[string]int
+	r.ReadVal(schema, &got)
+
+	require.NoError(t, r.Error)
+	assert.Equal(t, map[string]int{"a": 1, "b": 2}, got)
 }

@@ -1,15 +1,17 @@
 package avro
 
 import (
-	"errors"
 	"io"
+	"math"
 	"sync"
 
 	"github.com/modern-go/reflect2"
 )
 
 const (
-	defaultMaxByteSliceSize = 1_048_576 // 1 MiB
+	defaultMaxByteSliceSize      = 1_048_576 // 1 MiB
+	defaultMaxDepth              = 10_000
+	defaultMaxValuesWithoutInput = 1 << 20
 
 	defaultSlabSize = 1024
 
@@ -57,15 +59,30 @@ type Config struct {
 	// If this size is exceeded, the Reader returns an error. This can be disabled by setting a negative number.
 	MaxByteSliceSize int
 
-	// MaxSliceAllocSize is the maximum size that the decoder will allocate, set to the max heap
-	// allocation size by default.
+	// MaxSliceAllocSize is the maximum total number of array elements the decoder will read for a
+	// single decoded value, summed over all arrays it contains. It is set to the max heap allocation
+	// size by default.
 	// If this size is exceeded, the decoder returns an error.
 	MaxSliceAllocSize int
 
-	// MaxMapAllocSize is the maximum size that the decoder will allocate, set to the max heap
-	// allocation size by default.
+	// MaxMapAllocSize is the maximum total number of map entries the decoder will read for a
+	// single decoded value, summed over all maps it contains. It is set to the max heap allocation
+	// size by default.
 	// If this size is exceeded, the decoder returns an error.
 	MaxMapAllocSize int
+
+	// MaxDepth is the maximum number of nested values of recursive record types (records that can
+	// contain themselves) the decoder and encoder will follow. It defaults to 10000 when set to zero.
+	// If this depth is exceeded, decoding or encoding returns an error. This can be disabled by setting
+	// a negative number, which lets deep or hostile input exhaust the stack.
+	MaxDepth int
+
+	// MaxValuesWithoutInput is the maximum number of values that take no bytes the decoder will build for a single
+	// decoded value, such as nulls, empty records and field defaults, which count what each use builds. Each byte
+	// the value has read allows four more. It defaults to 1,048,576 when set to zero.
+	// If this number is exceeded, the decoder returns an error. This can be disabled by setting a negative number,
+	// which lets a few bytes of hostile input build unbounded data.
+	MaxValuesWithoutInput int
 
 	// SlabSize is the size of the byte slab used by the Reader for small string/bytes allocations.
 	// This defaults to 1024 bytes. Reads up to this size use the slab allocator, avoiding per-read
@@ -193,13 +210,7 @@ func (c *frozenConfig) Unmarshal(schema Schema, data []byte, v any) error {
 	defer c.returnReader(reader)
 
 	reader.ReadVal(schema, v)
-	err := reader.Error
-
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-
-	return err
+	return valueError(reader.Error)
 }
 
 func (c *frozenConfig) borrowReader(data []byte) *Reader {
@@ -331,6 +342,28 @@ func (c *frozenConfig) getMaxMapAllocSize() int {
 		return maxAllocSize
 	}
 	return size
+}
+
+func (c *frozenConfig) getMaxDepth() int {
+	depth := c.config.MaxDepth
+	switch {
+	case depth == 0:
+		return defaultMaxDepth
+	case depth < 0:
+		return math.MaxInt
+	}
+	return depth
+}
+
+func (c *frozenConfig) getMaxValuesWithoutInput() int {
+	n := c.config.MaxValuesWithoutInput
+	switch {
+	case n == 0:
+		return defaultMaxValuesWithoutInput
+	case n < 0:
+		return math.MaxInt
+	}
+	return n
 }
 
 func (c *frozenConfig) getSlabSize() int {

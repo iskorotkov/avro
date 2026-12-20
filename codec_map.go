@@ -43,12 +43,13 @@ func createEncoderOfMap(e *encoderContext, schema *MapSchema, typ reflect2.Type)
 
 func decoderOfMap(d *decoderContext, m *MapSchema, typ reflect2.Type) ValDecoder {
 	mapType := typ.(*reflect2.UnsafeMapType)
-	decoder := decoderOfType(d, m.Values(), mapType.Elem())
+	decoder := chargeOnStart("decode map", m.value().valuesWithoutInput, decoderOfType(d, m.Values(), mapType.Elem()))
 
 	return &mapDecoder{
 		mapType:  mapType,
 		elemType: mapType.Elem(),
 		decoder:  decoder,
+		value:    m.value(),
 	}
 }
 
@@ -56,10 +57,10 @@ type mapDecoder struct {
 	mapType  *reflect2.UnsafeMapType
 	elemType reflect2.Type
 	decoder  ValDecoder
+	value    itemShape
 }
 
 func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
-	var size int
 	isNil := d.mapType.UnsafeIsNil(ptr)
 
 	for {
@@ -68,14 +69,12 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 			break
 		}
 
-		if l > r.cfg.getMaxMapAllocSize()-size {
-			r.ReportError("decode map", "size is greater than `Config.MaxMapAllocSize`")
+		if !r.allowMapBlock(l, d.value) {
 			return
 		}
-		size += l
 
 		if isNil {
-			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(l))
+			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(min(l, maxBlockPrealloc)))
 			isNil = false
 		}
 
@@ -108,13 +107,14 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 func decoderOfMapUnmarshaler(d *decoderContext, m *MapSchema, typ reflect2.Type) ValDecoder {
 	mapType := typ.(*reflect2.UnsafeMapType)
-	decoder := decoderOfType(d, m.Values(), mapType.Elem())
+	decoder := chargeOnStart("decode map", m.value().valuesWithoutInput, decoderOfType(d, m.Values(), mapType.Elem()))
 
 	return &mapDecoderUnmarshaler{
 		mapType:  mapType,
 		keyType:  mapType.Key(),
 		elemType: mapType.Elem(),
 		decoder:  decoder,
+		value:    m.value(),
 	}
 }
 
@@ -123,10 +123,10 @@ type mapDecoderUnmarshaler struct {
 	keyType  reflect2.Type
 	elemType reflect2.Type
 	decoder  ValDecoder
+	value    itemShape
 }
 
 func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
-	var size int
 	isNil := d.mapType.UnsafeIsNil(ptr)
 
 	for {
@@ -135,14 +135,12 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 			break
 		}
 
-		if l > r.cfg.getMaxMapAllocSize()-size {
-			r.ReportError("decode map", "size is greater than `Config.MaxMapAllocSize`")
+		if !r.allowMapBlock(l, d.value) {
 			return
 		}
-		size += l
 
 		if isNil {
-			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(l))
+			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(min(l, maxBlockPrealloc)))
 			isNil = false
 		}
 
@@ -156,13 +154,21 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 				keyObj = d.keyType.UnsafeIndirect(keyPtr)
 			}
 			unmarshaler := keyObj.(encoding.TextUnmarshaler)
-			if err := unmarshaler.UnmarshalText(r.ReadBytes()); err != nil {
+			key := r.ReadBytes()
+			if r.Error != nil {
+				return
+			}
+			if err := unmarshaler.UnmarshalText(key); err != nil {
 				r.ReportError("mapDecoderUnmarshaler", err.Error())
 				return
 			}
 
 			elemPtr := d.elemType.UnsafeNew()
 			d.decoder.Decode(elemPtr, r)
+			if r.Error != nil {
+				r.Error = fmt.Errorf("reading %s: %w", d.mapType.String(), r.Error)
+				return
+			}
 
 			d.mapType.UnsafeSetIndex(ptr, keyPtr, elemPtr)
 		}
@@ -202,7 +208,7 @@ func (e *mapEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	for {
 		wrote := w.WriteBlockCB(func(w *Writer) int64 {
 			var i int
-			for i = 0; iter.HasNext() && i < blockLength; i++ {
+			for i = 0; w.Error == nil && iter.HasNext() && i < blockLength; i++ {
 				keyPtr, elemPtr := iter.UnsafeNext()
 				w.WriteString(*(*string)(keyPtr))
 				e.encoder.Encode(elemPtr, w)
@@ -211,7 +217,7 @@ func (e *mapEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 			return int64(i)
 		})
 
-		if wrote == 0 {
+		if wrote == 0 || w.Error != nil {
 			break
 		}
 	}
@@ -248,7 +254,7 @@ func (e *mapEncoderMarshaller) Encode(ptr unsafe.Pointer, w *Writer) {
 	for {
 		wrote := w.WriteBlockCB(func(w *Writer) int64 {
 			var i int
-			for i = 0; iter.HasNext() && i < blockLength; i++ {
+			for i = 0; w.Error == nil && iter.HasNext() && i < blockLength; i++ {
 				keyPtr, elemPtr := iter.UnsafeNext()
 
 				obj := e.keyType.UnsafeIndirect(keyPtr)
@@ -270,7 +276,7 @@ func (e *mapEncoderMarshaller) Encode(ptr unsafe.Pointer, w *Writer) {
 			return int64(i)
 		})
 
-		if wrote == 0 {
+		if wrote == 0 || w.Error != nil {
 			break
 		}
 	}
@@ -307,7 +313,7 @@ func (e *mapEncoderAppender) Encode(ptr unsafe.Pointer, w *Writer) {
 	for {
 		wrote := w.WriteBlockCB(func(w *Writer) int64 {
 			var i int
-			for i = 0; iter.HasNext() && i < blockLength; i++ {
+			for i = 0; w.Error == nil && iter.HasNext() && i < blockLength; i++ {
 				keyPtr, elemPtr := iter.UnsafeNext()
 
 				obj := e.keyType.UnsafeIndirect(keyPtr)
@@ -331,7 +337,7 @@ func (e *mapEncoderAppender) Encode(ptr unsafe.Pointer, w *Writer) {
 			return int64(i)
 		})
 
-		if wrote == 0 {
+		if wrote == 0 || w.Error != nil {
 			break
 		}
 	}

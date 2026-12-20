@@ -134,8 +134,10 @@ type fixedDecimalCodec struct {
 }
 
 func (c *fixedDecimalCodec) Decode(ptr unsafe.Pointer, r *Reader) {
-	b := make([]byte, c.size)
-	r.Read(b)
+	b := r.readFixed(c.size)
+	if r.Error != nil {
+		return
+	}
 	*(**big.Rat)(ptr) = ratFromBytes(b, c.scale)
 }
 

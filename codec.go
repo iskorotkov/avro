@@ -72,9 +72,49 @@ func (c *frozenConfig) DecoderOf(schema Schema, typ reflect2.Type) ValDecoder {
 	}
 
 	ptrType := typ.(*reflect2.UnsafePtrType)
-	decoder = decoderOfType(newDecoderContext(c), schema, ptrType.Elem())
+	decoder = &valueDecoder{values: valuesWithoutInputOf(schema), decoder: decoderOfType(newDecoderContext(c), schema, ptrType.Elem())}
 	c.addDecoderToCache(schema.CacheFingerprint(), rtype, decoder)
 	return decoder
+}
+
+// valueDecoder decodes one whole value, which owns its nesting depth, element budgets and deep error,
+// so every top-level decode starts from fresh limits without each caller having to remember it.
+type valueDecoder struct {
+	// values is how many values a value builds that take no bytes, charged when it opens a value. A value decoded
+	// inside another, as dynamic decoding does, was already charged with the value that holds it.
+	values  int
+	decoder ValDecoder
+}
+
+func (d *valueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	r.beginValue()
+	defer r.endValue()
+	if r.limits.open == 1 && !r.startItem("decode", d.values) {
+		return
+	}
+	d.decoder.Decode(ptr, r)
+}
+
+// chargeOnStart returns dec charging the values that take no bytes each item it decodes builds as the item starts,
+// or dec itself when it builds none.
+func chargeOnStart(op string, values int, dec ValDecoder) ValDecoder {
+	if values == 0 {
+		return dec
+	}
+	return &startItemDecoder{op: op, values: values, decoder: dec}
+}
+
+// startItemDecoder charges the values that take no bytes an item builds before decoding it.
+type startItemDecoder struct {
+	op      string
+	values  int
+	decoder ValDecoder
+}
+
+func (d *startItemDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if r.startItem(d.op, d.values) {
+		d.decoder.Decode(ptr, r)
+	}
 }
 
 type deferDecoder struct {
@@ -91,6 +131,48 @@ type deferEncoder struct {
 
 func (d *deferEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	d.encoder.Encode(ptr, w)
+}
+
+// nestDecoderIfRecursive bounds the nesting depth of dec when rec can contain itself, the only way data nests without limit.
+func nestDecoderIfRecursive(rec *RecordSchema, dec ValDecoder) ValDecoder {
+	if !isRecursive(rec) {
+		return dec
+	}
+	return &nestedDecoder{decoder: dec}
+}
+
+// nestedDecoder bounds the nesting depth of the value decoded by decoder.
+type nestedDecoder struct {
+	decoder ValDecoder
+}
+
+func (d *nestedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if !r.enterNested() {
+		return
+	}
+	defer r.leaveNested()
+	d.decoder.Decode(ptr, r)
+}
+
+// nestEncoderIfRecursive bounds the nesting depth of enc when rec can contain itself, which also stops cyclic values.
+func nestEncoderIfRecursive(rec *RecordSchema, enc ValEncoder) ValEncoder {
+	if !isRecursive(rec) {
+		return enc
+	}
+	return &nestedEncoder{encoder: enc}
+}
+
+// nestedEncoder bounds the nesting depth of the value encoded by encoder.
+type nestedEncoder struct {
+	encoder ValEncoder
+}
+
+func (e *nestedEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
+	if !w.enterNested() {
+		return
+	}
+	defer w.leaveNested()
+	e.encoder.Encode(ptr, w)
 }
 
 type decoderContext struct {

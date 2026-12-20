@@ -2,6 +2,7 @@ package avro
 
 import (
 	"fmt"
+	"reflect"
 	"unsafe"
 
 	"github.com/modern-go/reflect2"
@@ -38,21 +39,86 @@ func createDefaultDecoder(d *decoderContext, field *Field, typ reflect2.Type) Va
 	}
 	return &defaultDecoder{
 		data:    b,
+		values:  defaultCost(field.Default(), typ),
 		decoder: decoderOfType(d, field.Type(), typ),
 	}
 }
 
 type defaultDecoder struct {
-	data    []byte
+	data []byte
+	// values is how many values each use of the default builds without input.
+	values  int
 	decoder ValDecoder
 }
 
 // Decode implements ValDecoder.
+// The default is decoded from its own bytes as part of the value being decoded, so it counts toward its limits;
+// its errors are reported on r. What it builds without input is charged once, here, so the helper reader charges none.
+// Its strings share the encoded default, which is never written, so a long string default costs nothing to repeat.
 func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if !r.startItem("decode default", d.values) {
+		return
+	}
 	rr := r.cfg.borrowReader(d.data)
 	defer r.cfg.returnReader(rr)
+	rr.immutable = true
 
-	d.decoder.Decode(ptr, rr)
+	r.shareLimits(rr, func() { d.decoder.Decode(ptr, rr) })
+	if rr.Error != nil {
+		r.reportErr("decode default", rr.Error)
+	}
 }
 
-var _ ValDecoder = &defaultDecoder{}
+// defaultCost returns how many values decoding def into typ builds each time. A null, or a plain scalar or string
+// field, is filled in place, sharing the bytes of a string, so it builds nothing. Decoded generically, strings share
+// their bytes too. Any other target, such as a container or text unmarshaler, may copy them, so each byte counts.
+func defaultCost(def any, typ reflect2.Type) int {
+	switch {
+	case typ.Kind() == reflect.Interface:
+		return defaultValues(def, true)
+	case def == nil, isPlainScalar(typ):
+		return 0
+	default:
+		return defaultValues(def, false)
+	}
+}
+
+// defaultValues returns how many values a default builds: each of its values, and each byte of its bytes and fixed
+// values, and of its strings and map keys unless they are shared.
+func defaultValues(v any, sharedStrings bool) int {
+	n := 1
+	switch v := v.(type) {
+	case nil:
+	case string:
+		if !sharedStrings {
+			n = addCount(n, len(v))
+		}
+	case []any:
+		for _, item := range v {
+			n = addCount(n, defaultValues(item, sharedStrings))
+		}
+	case map[string]any:
+		for key, item := range v {
+			if !sharedStrings {
+				n = addCount(n, len(key))
+			}
+			n = addCount(n, defaultValues(item, sharedStrings))
+		}
+	default:
+		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+			n = addCount(n, rv.Len())
+		}
+	}
+	return n
+}
+
+// isPlainScalar reports whether typ is a boolean, number or string type that decodes without a text unmarshaler.
+func isPlainScalar(typ reflect2.Type) bool {
+	switch typ.Kind() {
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64, reflect.String:
+		return !typ.Implements(textUnmarshalerType) && !reflect2.PtrTo(typ).Implements(textUnmarshalerType)
+	default:
+		return false
+	}
+}

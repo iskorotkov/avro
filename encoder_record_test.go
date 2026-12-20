@@ -2,6 +2,7 @@ package avro_test
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/iskorotkov/avro/v2"
@@ -622,4 +623,32 @@ func TestEncoder_RefStruct(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []byte{0x36, 0x06, 0x66, 0x6f, 0x6f, 0x36, 0x06, 0x66, 0x6f, 0x6f}, buf.Bytes())
+}
+
+// panickingText panics when marshaling "boom", like a buggy user type.
+type panickingText string
+
+func (p panickingText) MarshalText() ([]byte, error) {
+	if p == "boom" {
+		panic("boom")
+	}
+	return []byte(p), nil
+}
+
+type textNode struct {
+	S    panickingText `avro:"s"`
+	Next *textNode     `avro:"next"`
+}
+
+func TestEncoder_RecoveredPanicDoesNotLeakDepth(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(`{"type":"record","name":"N","fields":[{"name":"s","type":"string"},{"name":"next","type":["null","N"]}]}`)
+	enc := avro.Config{MaxDepth: 2}.Freeze().NewEncoder(schema, io.Discard)
+
+	require.Panics(t, func() {
+		_ = enc.Encode(&textNode{S: "a", Next: &textNode{S: "boom"}})
+	})
+
+	require.NoError(t, enc.Encode(&textNode{S: "a", Next: &textNode{S: "b"}}))
 }

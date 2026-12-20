@@ -120,6 +120,26 @@ func BenchmarkSuperheroGenericDecode(b *testing.B) {
 	}
 }
 
+func BenchmarkSuperheroReadNext(b *testing.B) {
+	data, err := os.ReadFile("testdata/superhero.bin")
+	if err != nil {
+		panic(err)
+	}
+
+	schema, err := avro.ParseFiles("testdata/superhero.avsc")
+	if err != nil {
+		panic(err)
+	}
+
+	r := avro.NewReader(nil, 0)
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		_ = r.Reset(data).ReadNext(schema)
+	}
+}
+
 func BenchmarkSuperheroGenericEncode(b *testing.B) {
 	schema, err := avro.ParseFiles("testdata/superhero.avsc")
 	if err != nil {

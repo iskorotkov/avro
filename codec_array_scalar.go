@@ -30,52 +30,53 @@ func newScalarArrayDecoder(schema *ArraySchema, sliceType *reflect2.UnsafeSliceT
 	}
 
 	elemKind := sliceType.Elem().Kind()
+	item := schema.item()
 	switch prim.Type() {
 	case Int:
 		switch elemKind {
 		case reflect.Int:
-			return &scalarArrayDecoder[int]{sliceType, fillInts[int]}, true
+			return &scalarArrayDecoder[int]{sliceType, fillInts[int], item}, true
 		case reflect.Int8:
-			return &scalarArrayDecoder[int8]{sliceType, fillInts[int8]}, true
+			return &scalarArrayDecoder[int8]{sliceType, fillInts[int8], item}, true
 		case reflect.Int16:
-			return &scalarArrayDecoder[int16]{sliceType, fillInts[int16]}, true
+			return &scalarArrayDecoder[int16]{sliceType, fillInts[int16], item}, true
 		case reflect.Int32:
-			return &scalarArrayDecoder[int32]{sliceType, fillInts[int32]}, true
+			return &scalarArrayDecoder[int32]{sliceType, fillInts[int32], item}, true
 		case reflect.Uint:
-			return &scalarArrayDecoder[uint]{sliceType, fillInts[uint]}, true
+			return &scalarArrayDecoder[uint]{sliceType, fillInts[uint], item}, true
 		case reflect.Uint8:
-			return &scalarArrayDecoder[uint8]{sliceType, fillInts[uint8]}, true
+			return &scalarArrayDecoder[uint8]{sliceType, fillInts[uint8], item}, true
 		case reflect.Uint16:
-			return &scalarArrayDecoder[uint16]{sliceType, fillInts[uint16]}, true
+			return &scalarArrayDecoder[uint16]{sliceType, fillInts[uint16], item}, true
 		}
 	case Long:
 		switch elemKind {
 		case reflect.Int:
 			if strconv.IntSize == 64 {
-				return &scalarArrayDecoder[int]{sliceType, fillLongs[int]}, true
+				return &scalarArrayDecoder[int]{sliceType, fillLongs[int], item}, true
 			}
 		case reflect.Int32:
-			return &scalarArrayDecoder[int32]{sliceType, fillLongs[int32]}, true
+			return &scalarArrayDecoder[int32]{sliceType, fillLongs[int32], item}, true
 		case reflect.Int64:
-			return &scalarArrayDecoder[int64]{sliceType, fillLongs[int64]}, true
+			return &scalarArrayDecoder[int64]{sliceType, fillLongs[int64], item}, true
 		case reflect.Uint32:
-			return &scalarArrayDecoder[uint32]{sliceType, fillLongs[uint32]}, true
+			return &scalarArrayDecoder[uint32]{sliceType, fillLongs[uint32], item}, true
 		}
 	case Float:
 		if elemKind == reflect.Float32 {
-			return &scalarArrayDecoder[float32]{sliceType, fillFloat32s}, true
+			return &scalarArrayDecoder[float32]{sliceType, fillFloat32s, item}, true
 		}
 	case Double:
 		if elemKind == reflect.Float64 {
-			return &scalarArrayDecoder[float64]{sliceType, fillFloat64s}, true
+			return &scalarArrayDecoder[float64]{sliceType, fillFloat64s, item}, true
 		}
 	case Boolean:
 		if elemKind == reflect.Bool {
-			return &scalarArrayDecoder[bool]{sliceType, fillBools}, true
+			return &scalarArrayDecoder[bool]{sliceType, fillBools, item}, true
 		}
 	case String:
 		if elemKind == reflect.String {
-			return &scalarArrayDecoder[string]{sliceType, fillStrings}, true
+			return &scalarArrayDecoder[string]{sliceType, fillStrings, item}, true
 		}
 	}
 
@@ -85,6 +86,7 @@ func newScalarArrayDecoder(schema *ArraySchema, sliceType *reflect2.UnsafeSliceT
 type scalarArrayDecoder[T any] struct {
 	sliceType *reflect2.UnsafeSliceType
 	fill      func(data []T, r *Reader)
+	item      itemShape
 }
 
 func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
@@ -101,24 +103,23 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 			break
 		}
 
-		if l > r.cfg.getMaxSliceAllocSize()-size {
-			r.ReportError("decode array", "size is greater than `Config.MaxSliceAllocSize`")
+		if !r.allowArrayBlock(l, d.item) {
 			return
 		}
 
-		newSize := size + l
-		sliceType.UnsafeGrow(ptr, newSize)
+		// Grow in bounded chunks so a forged count cannot allocate ahead of the input.
+		for end := size + l; size < end; {
+			n := min(end-size, preallocItems(unsafe.Sizeof(*new(T))))
+			sliceType.UnsafeGrow(ptr, size+n)
 
-		base := sliceType.UnsafeGetIndex(ptr, size)
-		data := unsafe.Slice((*T)(base), l)
-
-		d.fill(data, r)
-		if r.Error != nil {
-			r.Error = fmt.Errorf("reading %s: %w", sliceType.String(), r.Error)
-			return
+			base := sliceType.UnsafeGetIndex(ptr, size)
+			d.fill(unsafe.Slice((*T)(base), n), r)
+			if r.Error != nil {
+				r.Error = fmt.Errorf("reading %s: %w", sliceType.String(), r.Error)
+				return
+			}
+			size += n
 		}
-
-		size = newSize
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {

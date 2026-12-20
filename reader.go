@@ -1,11 +1,16 @@
 package avro
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"slices"
+	"strings"
 	"unsafe"
+
+	"github.com/iskorotkov/avro/v2/internal/bytesx"
 )
 
 const (
@@ -27,11 +32,17 @@ func WithReaderConfig(cfg API) ReaderFunc {
 type Reader struct {
 	cfg    *frozenConfig
 	reader io.Reader
+	sized  lengther
 	slab   []byte
 	buf    []byte
 	head   int
 	tail   int
-	Error  error
+	// loaded counts the input bytes read before the bytes in buf.
+	loaded int
+	// immutable marks an in-memory buf that is never written, so strings read from it may share its bytes.
+	immutable bool
+	limits    readerLimits
+	Error     error
 }
 
 // NewReader creates a new Reader.
@@ -43,16 +54,36 @@ func NewReader(r io.Reader, bufSize int, opts ...ReaderFunc) *Reader {
 	for _, opt := range opts {
 		opt(reader)
 	}
+	reader.sized = sizedReader(r)
 	reader.buf = make([]byte, max(0, reader.cfg.getReadBufSize()))
 	return reader
+}
+
+// sizedReader returns r when it is a known in-memory reader whose Len reports the unread bytes.
+func sizedReader(r io.Reader) lengther {
+	switch rd := r.(type) {
+	case *bytes.Reader:
+		return rd
+	case *bytes.Buffer:
+		return rd
+	case *strings.Reader:
+		return rd
+	case *bytesx.ResetReader:
+		return rd
+	default:
+		return nil
+	}
 }
 
 // Reset resets a Reader with a new byte array attached.
 func (r *Reader) Reset(b []byte) *Reader {
 	r.reader = nil
+	r.sized = nil
 	r.buf = b
 	r.head = 0
 	r.tail = len(b)
+	r.loaded = 0
+	r.immutable = false
 	return r
 }
 
@@ -86,6 +117,7 @@ func (r *Reader) loadMore() bool {
 			continue
 		}
 
+		r.loaded += r.tail
 		r.head = 0
 		r.tail = n
 		return true
@@ -282,14 +314,79 @@ func (r *Reader) ReadLong() int64 {
 	}
 }
 
+// readFixed reads a fixed value of size bytes. It checks size against the remaining input before allocating,
+// and when the input length is unknown it grows the value as bytes arrive, so a short input cannot make it allocate size.
+func (r *Reader) readFixed(size int) []byte {
+	if rem := r.remainingInput(); rem >= 0 {
+		if size > rem {
+			r.reportTruncated("read fixed", "fixed size exceeds remaining input")
+			return nil
+		}
+		b := make([]byte, size)
+		r.Read(b)
+		return b
+	}
+	b := make([]byte, 0, min(size, maxBlockPreallocBytes))
+	for len(b) < size && r.Error == nil {
+		n := min(size-len(b), maxBlockPreallocBytes)
+		b = slices.Grow(b, n)[:len(b)+n]
+		r.Read(b[len(b)-n:])
+	}
+	return b
+}
+
+// readUnionIndex reads the branch index of u, which Avro encodes as a long, and checks it in int64
+// so values above the int range are rejected instead of losing their high bits. It charges the values
+// that take no bytes in the chosen branch as it starts.
+func (r *Reader) readUnionIndex(u *UnionSchema) (int, bool) {
+	idx := r.ReadLong()
+	if idx < 0 || idx >= int64(len(u.types)) {
+		return 0, false
+	}
+	if r.Error == nil && !r.startItem("decode union", u.branchValuesWithoutInput()[idx]) {
+		return 0, false
+	}
+	return int(idx), true
+}
+
+func (r *Reader) readEnumSymbol(enum *EnumSchema) (string, bool) {
+	idx, ok := r.readEnumIndex()
+	if !ok {
+		return "", false
+	}
+	return enum.Symbol(idx)
+}
+
+// readEnumIndex reads an enum symbol index, which Avro encodes as an int: a varint of at most
+// five bytes whose value fits 32 bits. Longer encodings and higher bits are rejected, not dropped.
+func (r *Reader) readEnumIndex() (int, bool) {
+	var v uint64
+	for i := range maxIntBufSize {
+		b := r.readByte()
+		if r.Error != nil {
+			return 0, false
+		}
+		v |= uint64(b&0x7f) << (7 * i)
+		if b&0x80 != 0 {
+			continue
+		}
+		if v > math.MaxUint32 {
+			return 0, false
+		}
+		idx := int32(uint32(v)>>1) ^ -int32(v&1)
+		return int(idx), idx >= 0
+	}
+	return 0, false
+}
+
 // ReadBytes reads Bytes from the Reader.
 func (r *Reader) ReadBytes() []byte {
-	return r.readBytes("ReadBytes", "bytes")
+	return r.readBytes("ReadBytes", "bytes", false)
 }
 
 // ReadString reads a String from the Reader.
 func (r *Reader) ReadString() string {
-	b := r.readBytes("ReadString", "string")
+	b := r.readBytes("ReadString", "string", r.immutable)
 	if len(b) == 0 {
 		return ""
 	}
@@ -297,8 +394,13 @@ func (r *Reader) ReadString() string {
 	return *(*string)(unsafe.Pointer(&b))
 }
 
-func (r *Reader) readBytes(fnName, op string) []byte {
+// readBytes reads a length-prefixed value. When share is set and the value is in the buffer,
+// it returns those bytes of the buffer instead of a copy.
+func (r *Reader) readBytes(fnName, op string, share bool) []byte {
 	size64 := r.ReadLong()
+	if r.Error != nil {
+		return nil
+	}
 	if size64 < 0 {
 		r.ReportError(fnName, "invalid "+op+" length")
 		return nil
@@ -307,7 +409,7 @@ func (r *Reader) readBytes(fnName, op string) []byte {
 		return []byte{}
 	}
 	if maxSize := r.cfg.getMaxByteSliceSize(); maxSize > 0 && size64 > int64(maxSize) {
-		r.ReportError(fnName, "size is greater than `Config.MaxByteSliceSize`")
+		r.reportErr(fnName, ErrMaxByteSliceSize)
 		return nil
 	}
 	// MaxByteSliceSize defaults to MaxInt, so the cap above usually catches
@@ -319,6 +421,12 @@ func (r *Reader) readBytes(fnName, op string) []byte {
 	}
 
 	size := int(size64)
+
+	if share && size <= r.tail-r.head {
+		b := r.buf[r.head : r.head+size : r.head+size]
+		r.head += size
+		return b
+	}
 
 	// The bytes are entirely in the buffer and of a reasonable size.
 	// Use the byte slab.
@@ -336,8 +444,16 @@ func (r *Reader) readBytes(fnName, op string) []byte {
 		return dst
 	}
 
+	if rem := r.remainingInput(); rem >= 0 && size64 > int64(rem) {
+		r.reportTruncated(fnName, op+" length exceeds remaining input")
+		return nil
+	}
+
 	buf := make([]byte, size)
 	r.Read(buf)
+	if r.Error != nil {
+		return nil
+	}
 	return buf
 }
 
