@@ -700,10 +700,10 @@ type bytesDecimalCodec struct {
 
 func (c *bytesDecimalCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	b := r.ReadBytes()
-	if i := (&big.Int{}).SetBytes(b); len(b) > 0 && b[0]&0x80 > 0 {
-		i.Sub(i, new(big.Int).Lsh(one, uint(len(b))*8))
+	if r.Error != nil {
+		return
 	}
-	*(**big.Rat)(ptr) = ratFromBytes(b, c.scale)
+	(*big.Rat)(ptr).Set(ratFromBytes(b, c.scale))
 }
 
 func ratFromBytes(b []byte, scale int) *big.Rat {
@@ -756,8 +756,8 @@ type bytesDecimalPtrCodec struct {
 
 func (c *bytesDecimalPtrCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	b := r.ReadBytes()
-	if i := (&big.Int{}).SetBytes(b); len(b) > 0 && b[0]&0x80 > 0 {
-		i.Sub(i, new(big.Int).Lsh(one, uint(len(b))*8))
+	if r.Error != nil {
+		return
 	}
 	*(**big.Rat)(ptr) = ratFromBytes(b, c.scale)
 }

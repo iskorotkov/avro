@@ -7,14 +7,23 @@ import (
 
 // recordFacts holds what decoding needs to know about a record schema.
 type recordFacts struct {
-	// recursive reports whether a value of the record can contain another value of it.
-	recursive bool
+	// levels is how many nesting levels a value of the record counts toward `Config.MaxDepth`: none when it cannot
+	// contain another value of it, else one, and one more for every containersPerLevel arrays, maps, unions and other
+	// records it may pass before that, since each of them takes stack too.
+	levels int
+	// height is how many arrays, maps, unions and records nest below the record before the data ends or reaches a
+	// record that counts levels itself.
+	height int
 	// minSize is a lower bound on the number of bytes a value of the record occupies on the wire.
 	minSize int
 	// valuesWithoutInput is how many values a value of the record builds without reading input through the fields it
 	// reads; the defaults that schema resolution fills in are counted by their decoders, which know what they build.
 	valuesWithoutInput int
 }
+
+// containersPerLevel is how many arrays, maps, unions and records that cannot contain themselves nest within a
+// recursive record before it counts as another level.
+const containersPerLevel = 10
 
 // factsMu lets one search run at a time, so a search never sees a group that another has only partly stored.
 var factsMu sync.Mutex
@@ -42,9 +51,9 @@ func factsOf(rec *RecordSchema) recordFacts {
 	return facts
 }
 
-// isRecursive reports whether a value of rec can contain another value of rec.
-func isRecursive(rec *RecordSchema) bool {
-	return factsOf(rec).recursive
+// levelsOf returns how many nesting levels a value of rec counts, zero when it cannot contain another value of rec.
+func levelsOf(rec *RecordSchema) int {
+	return factsOf(rec).levels
 }
 
 // factsFinder groups records that can contain one another, using Tarjan's strongly connected components.
@@ -102,12 +111,53 @@ func (f *factsFinder) closeGroup(root *RecordSchema) {
 	}
 	counter := &valueCounter{sizes: sizes, counted: map[*RecordSchema]int{}, counting: map[*RecordSchema]bool{}}
 	for _, rec := range group {
-		rec.facts.store(recordFacts{
-			recursive:          recursive || f.self[rec],
+		facts := recordFacts{
+			height:             heightOfFields(rec, sizes),
 			minSize:            sizes[rec],
 			valuesWithoutInput: counter.count(rec),
-		})
+		}
+		if recursive || f.self[rec] {
+			facts.levels = 1 + facts.height/containersPerLevel
+		}
+		rec.facts.store(facts)
 	}
+}
+
+// heightOfFields returns how many containers nest below rec before the data ends or reaches a record of its group.
+func heightOfFields(rec *RecordSchema, group map[*RecordSchema]int) int {
+	var heightOf func(Schema) int
+	heightOf = func(schema Schema) int {
+		switch s := schema.(type) {
+		case *RefSchema:
+			return heightOf(s.Schema())
+		case *ArraySchema:
+			return 1 + heightOf(s.Items())
+		case *MapSchema:
+			return 1 + heightOf(s.Values())
+		case *UnionSchema:
+			highest := 0
+			for _, t := range s.Types() {
+				highest = max(highest, heightOf(t))
+			}
+			return 1 + highest
+		case *RecordSchema:
+			if _, ok := group[s]; ok {
+				return 0
+			}
+			facts, _ := s.facts.load()
+			if facts.levels > 0 {
+				return 0
+			}
+			return 1 + facts.height
+		default:
+			return 0
+		}
+	}
+	highest := 0
+	for field := range wireFields(rec) {
+		highest = max(highest, heightOf(field.Type()))
+	}
+	return highest
 }
 
 // valueCounter counts the values records of one group build without reading input. A record of the group holds another
@@ -120,7 +170,7 @@ type valueCounter struct {
 }
 
 func (c *valueCounter) count(rec *RecordSchema) int {
-	size, inGroup := c.sizes[rec]
+	_, inGroup := c.sizes[rec]
 	if !inGroup {
 		facts, _ := rec.facts.load()
 		return facts.valuesWithoutInput
@@ -133,10 +183,7 @@ func (c *valueCounter) count(rec *RecordSchema) int {
 	}
 	c.counting[rec] = true
 
-	n := 0
-	if size == 0 {
-		n = 1
-	}
+	n := 1
 	for field := range wireFields(rec) {
 		n = saturatingAdd(n, valuesWithoutInput(field.Type(), c.count))
 	}

@@ -19,6 +19,16 @@ const (
 	// valuesPerInputByte is how many values that take no bytes each input byte of a value allows beyond
 	// `Config.MaxValuesWithoutInput`, so data with nulls and defaults among its bytes decodes however large it is.
 	valuesPerInputByte = 4
+
+	// valuesPerEmptyItem is how many values each value of an array item that takes no bytes counts as, since a count
+	// of a few bytes repeats it.
+	valuesPerEmptyItem = 16
+
+	// bytesPerEmptyItemValue is how much memory of an array item that takes no bytes counts as one value.
+	bytesPerEmptyItemValue = 16
+
+	// maxErrorContexts is how many arrays, maps and records name themselves in an error, starting from the innermost.
+	maxErrorContexts = 32
 )
 
 var (
@@ -48,13 +58,17 @@ type readerLimits struct {
 	nest      nesting
 	sliceElem int
 	mapElem   int
-	// start is the input offset where the value began.
+	// start is the input offset where the budget of values without input began.
 	start int
 	// withoutInput counts values built that take no bytes.
 	withoutInput int
 	// owed is the least input the items still to be decoded in the open blocks take. It is tracked only when the input
 	// length is known, so nested blocks cannot each claim the same bytes.
 	owed int
+	// errorContexts counts the arrays, maps and records named in the current error, and innermostContexts those named
+	// when the innermost nesting level reported it.
+	errorContexts     int
+	innermostContexts int
 	// helper marks a reader that decodes a field default, whose values its decoder has already charged.
 	helper bool
 }
@@ -71,10 +85,16 @@ type inMemoryReader interface {
 	InMemory()
 }
 
-// beginValue starts a new per-value budget unless another value is already being decoded.
+// beginValue starts a new per-value budget unless another value is already being decoded. The budget of values
+// without input goes on when the last value took no input, so such values cannot repeat without end, and for the values
+// of a container file, whose schema comes from the same source as its data.
 func (r *Reader) beginValue() {
 	if r.limits.open == 0 {
-		r.limits = readerLimits{start: r.offset()}
+		limits := readerLimits{start: r.offset()}
+		if r.ownDecoders != nil || limits.start == r.limits.start {
+			limits.start, limits.withoutInput = r.limits.start, r.limits.withoutInput
+		}
+		r.limits = limits
 	}
 	r.limits.open++
 }
@@ -83,14 +103,32 @@ func (r *Reader) endValue() {
 	r.limits.open--
 }
 
-// enterNested opens one more nesting level of a recursive record, as nesting.enter describes.
-func (r *Reader) enterNested() bool {
-	return r.limits.nest.enter(r.cfg.getMaxDepth(), &r.Error, "decode")
+// enterNested opens the nesting levels of a recursive record, as nesting.enter describes.
+func (r *Reader) enterNested(levels int) bool {
+	return r.limits.nest.enter(levels, r.cfg.getMaxDepth(), &r.Error, "decode")
 }
 
-// leaveNested closes a nesting level, as nesting.leave describes.
-func (r *Reader) leaveNested() {
-	r.limits.nest.leave(&r.Error)
+// leaveNested closes nesting levels, as nesting.leave describes.
+func (r *Reader) leaveNested(levels int) {
+	innermost := r.limits.nest.innermostErr == nil
+	r.limits.nest.leave(levels, &r.Error)
+	switch {
+	case r.Error == nil:
+	case innermost:
+		r.limits.innermostContexts = r.limits.errorContexts
+	default:
+		r.limits.errorContexts = r.limits.innermostContexts
+	}
+}
+
+// addErrorContext names context, an array, map or record that was being decoded, in the current error. Outer ones are
+// left out once maxErrorContexts are named, so an error stays small however deep its schema nests.
+func (r *Reader) addErrorContext(context string) {
+	if r.limits.errorContexts >= maxErrorContexts {
+		return
+	}
+	r.limits.errorContexts++
+	r.Error = fmt.Errorf("%s: %w", context, r.Error)
 }
 
 // remainingInput returns the number of unread input bytes, or -1 when it is unknown.

@@ -225,6 +225,10 @@ type name struct {
 	aliases   []string
 }
 
+// maxNameLength is how long a full name may be. A namespace is repeated in the full name of every type and alias in it,
+// so its length multiplies.
+const maxNameLength = 1024
+
 func newName(n, ns string, aliases []string) (name, error) {
 	if idx := strings.LastIndexByte(n, '.'); idx > -1 {
 		ns = n[:idx]
@@ -236,6 +240,9 @@ func newName(n, ns string, aliases []string) (name, error) {
 		full = ns + "." + n
 	}
 
+	if len(full) > maxNameLength {
+		return name{}, fmt.Errorf("avro: name is longer than %d bytes", maxNameLength)
+	}
 	for part := range strings.SplitSeq(full, ".") {
 		if err := validateName(part); err != nil {
 			return name{}, fmt.Errorf("avro: invalid name part %q in name %q: %w", full, part, err)
@@ -244,6 +251,9 @@ func newName(n, ns string, aliases []string) (name, error) {
 
 	a := make([]string, 0, len(aliases))
 	for _, alias := range aliases {
+		if len(alias) > maxNameLength {
+			return name{}, fmt.Errorf("avro: alias is longer than %d bytes", maxNameLength)
+		}
 		if !strings.Contains(alias, ".") {
 			if err := validateName(alias); err != nil {
 				return name{}, fmt.Errorf("avro: invalid name %q: %w", alias, err)
@@ -645,20 +655,7 @@ func (s *RecordSchema) Fields() []*Field {
 
 // String returns the canonical form of the schema.
 func (s *RecordSchema) String() string {
-	typ := "record"
-	if s.isError {
-		typ = "error"
-	}
-
-	fields := ""
-	for _, f := range s.fields {
-		fields += f.String() + ","
-	}
-	if len(fields) > 0 {
-		fields = fields[:len(fields)-1]
-	}
-
-	return `{"name":"` + s.FullName() + `","type":"` + typ + `","fields":[` + fields + `]}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -734,7 +731,9 @@ type Field struct {
 	typ     Schema
 	hasDef  bool
 	def     any
-	order   Order
+	// defValues is how many values def holds, counting those that nested records fill in from their own defaults.
+	defValues int
+	order     Order
 
 	// action mainly used when decoding data that lack the field for schema evolution purposes.
 	action Action
@@ -782,11 +781,12 @@ func NewField(name string, typ Schema, opts ...SchemaOption) (*Field, error) {
 	}
 
 	if cfg.def != NoDefault {
-		def, err := validateDefault(name, typ, cfg.def)
+		def, values, err := validateDefault(name, typ, cfg.def)
 		if err != nil {
 			return nil, err
 		}
 		f.def = def
+		f.defValues = values
 		f.hasDef = true
 	}
 
@@ -855,7 +855,9 @@ func (f *Field) Order() Order {
 
 // String returns the canonical form of a field.
 func (f *Field) String() string {
-	return `{"name":"` + f.name + `","type":` + f.typ.String() + `}`
+	var b strings.Builder
+	writeCanonicalField(&b, f)
+	return b.String()
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1019,15 +1021,7 @@ func (s *EnumSchema) HasDefault() bool {
 
 // String returns the canonical form of the schema.
 func (s *EnumSchema) String() string {
-	symbols := ""
-	for _, sym := range s.symbols {
-		symbols += `"` + sym + `",`
-	}
-	if len(symbols) > 0 {
-		symbols = symbols[:len(symbols)-1]
-	}
-
-	return `{"name":"` + s.FullName() + `","type":"enum","symbols":[` + symbols + `]}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1123,7 +1117,7 @@ func (s *ArraySchema) Items() Schema {
 
 // String returns the canonical form of the schema.
 func (s *ArraySchema) String() string {
-	return `{"type":"array","items":` + s.items.String() + `}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1194,7 +1188,7 @@ func (s *MapSchema) Values() Schema {
 
 // String returns the canonical form of the schema.
 func (s *MapSchema) String() string {
-	return `{"type":"map","values":` + s.values.String() + `}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1309,15 +1303,7 @@ func (s *UnionSchema) Indices() (null, typ int) {
 
 // String returns the canonical form of the schema.
 func (s *UnionSchema) String() string {
-	types := ""
-	for _, typ := range s.types {
-		types += typ.String() + ","
-	}
-	if len(types) > 0 {
-		types = types[:len(types)-1]
-	}
-
-	return `[` + types + `]`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1654,19 +1640,39 @@ func validateName(name string) error {
 	return nil
 }
 
-func validateDefault(name string, schema Schema, def any) (any, error) {
-	def, ok := isValidDefault(schema, def)
-	if !ok {
-		return nil, fmt.Errorf("avro: invalid default for field %s. %+v not a %s", name, def, schema.Type())
+// maxDefaultValues is how many values a default may hold. A record default fills in missing fields from their own
+// defaults, which can double the values at each level of nesting.
+const maxDefaultValues = 100_000
+
+// maxPaddedDefaultSize is the largest fixed type whose default may differ from it in length.
+const maxPaddedDefaultSize = 4096
+
+// validateDefault returns def in the form its schema decodes to, and how many values it holds. It leaves def unchanged,
+// since other schemas may share it.
+func validateDefault(name string, schema Schema, def any) (any, int, error) {
+	v := &defaultValidator{}
+	valid, ok := v.validate(schema, def)
+	if v.values > maxDefaultValues {
+		return nil, 0, fmt.Errorf("avro: default for field %s holds more than %d values", name, maxDefaultValues)
 	}
-	return def, nil
+	if !ok {
+		return nil, 0, fmt.Errorf("avro: invalid default for field %s. %+v not a %s", name, def, schema.Type())
+	}
+	return valid, v.values, nil
 }
 
-func isValidDefault(schema Schema, def any) (any, bool) {
+type defaultValidator struct {
+	values int
+}
+
+func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
+	d.values++
+	if d.values > maxDefaultValues {
+		return nil, false
+	}
 	switch schema.Type() {
 	case Ref:
-		ref := schema.(*RefSchema)
-		return isValidDefault(ref.Schema(), def)
+		return d.validate(schema.(*RefSchema).Schema(), def)
 	case Null:
 		return nullDefault, def == nil
 	case Enum:
@@ -1686,7 +1692,11 @@ func isValidDefault(schema Schema, def any) (any, bool) {
 		if d, ok := def.(string); ok {
 			if b, ok := isValidDefaultBytes(d); ok {
 				if schema.Type() == Fixed {
-					return byteSliceToArray(b, schema.(*FixedSchema).Size()), true
+					size := schema.(*FixedSchema).Size()
+					if len(b) != size && size > maxPaddedDefaultSize {
+						return nil, false
+					}
+					return byteSliceToArray(b, size), true
 				}
 				return b, true
 			}
@@ -1735,54 +1745,53 @@ func isValidDefault(schema Schema, def any) (any, bool) {
 			return nil, false
 		}
 
-		as := schema.(*ArraySchema)
+		items := schema.(*ArraySchema).Items()
+		valid := make([]any, len(arr))
 		for i, v := range arr {
-			v, ok := isValidDefault(as.Items(), v)
-			if !ok {
+			if valid[i], ok = d.validate(items, v); !ok {
 				return nil, false
 			}
-			arr[i] = v
 		}
-		return arr, true
+		return valid, true
 	case Map:
 		m, ok := def.(map[string]any)
 		if !ok {
 			return nil, false
 		}
 
-		ms := schema.(*MapSchema)
+		values := schema.(*MapSchema).Values()
+		valid := make(map[string]any, len(m))
 		for k, v := range m {
-			v, ok := isValidDefault(ms.Values(), v)
-			if !ok {
+			if valid[k], ok = d.validate(values, v); !ok {
 				return nil, false
 			}
-
-			m[k] = v
 		}
-		return m, true
+		return valid, true
 	case Union:
-		unionSchema := schema.(*UnionSchema)
-		return isValidDefault(unionSchema.Types()[0], def)
+		return d.validate(schema.(*UnionSchema).Types()[0], def)
 	case Record:
 		m, ok := def.(map[string]any)
 		if !ok {
 			return nil, false
 		}
 
+		valid := maps.Clone(m)
 		for _, field := range schema.(*RecordSchema).Fields() {
-			fieldDef := field.Default()
-			if newDef, ok := m[field.Name()]; ok {
-				fieldDef = newDef
-			}
-
-			v, ok := isValidDefault(field.Type(), fieldDef)
-			if !ok {
+			// A field is missing while its record is being parsed: the default holds the record it belongs to.
+			if field == nil {
 				return nil, false
 			}
-
-			m[field.Name()] = v
+			v, given := m[field.Name()]
+			if !given && field.hasDef {
+				valid[field.Name()] = field.def
+				d.values += field.defValues
+				continue
+			}
+			if valid[field.Name()], ok = d.validate(field.Type(), v); !ok {
+				return nil, false
+			}
 		}
-		return m, true
+		return valid, true
 	}
 	return nil, false
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"iter"
 	"math"
+	"math/bits"
 )
 
 // minWireSize returns a lower bound on the number of bytes any value of schema occupies on the wire.
@@ -61,8 +62,9 @@ func valuesWithoutInputOf(schema Schema) int {
 }
 
 // valuesWithoutInput returns how many values a value of schema builds without reading input, taking the count of
-// each record from valuesOf. Values that take no bytes count, such as null, a fixed of size zero and a record whose
-// fields take no bytes. Unions, arrays and maps take bytes of their own, and what they hold is counted when it is decoded.
+// each record from valuesOf. Values that take no bytes of their own count: null, a fixed of size zero and a record,
+// whose bytes are those of its fields. Unions, arrays and maps take bytes of their own, and what they hold is counted
+// when it is decoded.
 func valuesWithoutInput(schema Schema, valuesOf func(*RecordSchema) int) int {
 	switch s := schema.(type) {
 	case *PrimitiveSchema:
@@ -92,6 +94,15 @@ func saturatingAdd(a, b int) int {
 		return math.MaxInt
 	}
 	return a + b
+}
+
+// saturatingMul returns the product of two sizes or counts, or the largest int when that overflows.
+func saturatingMul(a, b int) int {
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+	if hi != 0 || lo > math.MaxInt {
+		return math.MaxInt
+	}
+	return int(lo)
 }
 
 func primitiveWireSize(typ Type) int {

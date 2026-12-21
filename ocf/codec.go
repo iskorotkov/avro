@@ -121,6 +121,9 @@ func (c *DeflateCodec) Encode(b []byte) []byte {
 	return data.Bytes()
 }
 
+// snappyMaxExpansion is more than how many times snappy data can grow: an element of three bytes copies at most 64.
+const snappyMaxExpansion = 32
+
 // SnappyCodec is a snappy compression codec.
 type SnappyCodec struct {
 	maxDecompressed int
@@ -133,14 +136,15 @@ func (c *SnappyCodec) Decode(b []byte) ([]byte, error) {
 		return nil, errors.New("block does not contain snappy checksum")
 	}
 
-	if c.maxDecompressed > 0 {
-		dLen, err := snappy.DecodedLen(b[:l-4])
-		if err != nil {
-			return nil, err
-		}
-		if dLen > c.maxDecompressed {
-			return nil, fmt.Errorf("snappy: claimed decoded size %d exceeds %d bytes", dLen, c.maxDecompressed)
-		}
+	dLen, err := snappy.DecodedLen(b[:l-4])
+	if err != nil {
+		return nil, err
+	}
+	if c.maxDecompressed > 0 && dLen > c.maxDecompressed {
+		return nil, fmt.Errorf("snappy: claimed decoded size %d exceeds %d bytes", dLen, c.maxDecompressed)
+	}
+	if dLen/snappyMaxExpansion > l {
+		return nil, fmt.Errorf("snappy: %d bytes cannot hold the claimed decoded size %d", l, dLen)
 	}
 
 	dst, err := snappy.Decode(nil, b[:l-4])

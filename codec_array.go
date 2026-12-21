@@ -38,7 +38,11 @@ func createEncoderOfArray(e *encoderContext, schema *ArraySchema, typ reflect2.T
 
 func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValDecoder {
 	sliceType := typ.(*reflect2.UnsafeSliceType)
-	decoder := chargeOnStart("decode array", arr.item().valuesWithoutInput, decoderOfType(d, arr.Items(), sliceType.Elem()))
+	values := arr.item().valuesWithoutInput
+	if arr.item().minWireSize == 0 {
+		values = max(values, int(sliceType.Elem().Type1().Size()/bytesPerEmptyItemValue))
+	}
+	decoder := chargeOnStart("decode array", values, decoderOfType(d, arr.Items(), sliceType.Elem()))
 
 	return &arrayDecoder{
 		typ:     sliceType,
@@ -82,7 +86,7 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 				r.limits.owed -= owed
 				d.decoder.Decode(sliceType.UnsafeGetIndex(ptr, size), r)
 				if r.Error != nil {
-					r.Error = fmt.Errorf("reading %s: %w", d.typ.String(), r.Error)
+					r.addErrorContext("reading " + d.typ.String())
 					return
 				}
 			}
@@ -90,7 +94,7 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.Error = fmt.Errorf("%v: %w", d.typ, r.Error)
+		r.addErrorContext(d.typ.String())
 	}
 }
 

@@ -48,14 +48,14 @@ func (w *Writer) Reset(out io.Writer) {
 	w.buf = w.buf[:0]
 }
 
-// enterNested opens one more nesting level of a recursive record, as nesting.enter describes.
-func (w *Writer) enterNested() bool {
-	return w.nest.enter(w.cfg.getMaxDepth(), &w.Error, "encode")
+// enterNested opens the nesting levels of a recursive record, as nesting.enter describes.
+func (w *Writer) enterNested(levels int) bool {
+	return w.nest.enter(levels, w.cfg.getMaxDepth(), &w.Error, "encode")
 }
 
-// leaveNested closes a nesting level, as nesting.leave describes.
-func (w *Writer) leaveNested() {
-	w.nest.leave(&w.Error)
+// leaveNested closes nesting levels, as nesting.leave describes.
+func (w *Writer) leaveNested(levels int) {
+	w.nest.leave(levels, &w.Error)
 }
 
 // Buffered returns the number of buffered bytes.

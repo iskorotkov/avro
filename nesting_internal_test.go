@@ -28,7 +28,7 @@ func TestNesting_Enter(t *testing.T) {
 			n := nesting{depth: test.depth}
 			err := test.err
 
-			got := n.enter(2, &err, "decode")
+			got := n.enter(1, 2, &err, "decode")
 
 			assert.Equal(t, test.want, got)
 			require.ErrorIs(t, err, test.wantErr)
@@ -41,20 +41,20 @@ func TestNesting_LeaveKeepsTheInnermostErrorForOneValue(t *testing.T) {
 	var n nesting
 	var err error
 	for range 3 {
-		require.True(t, n.enter(10, &err, "decode"))
+		require.True(t, n.enter(1, 10, &err, "decode"))
 	}
 
 	err = errInner
-	n.leave(&err)
+	n.leave(1, &err)
 	err = errors.Join(errors.New("middle"), err)
-	n.leave(&err)
+	n.leave(1, &err)
 	err = errors.Join(errors.New("outer"), err)
-	n.leave(&err)
+	n.leave(1, &err)
 
 	assert.Same(t, errInner, err)
 	err = nil
-	require.True(t, n.enter(10, &err, "decode"))
+	require.True(t, n.enter(1, 10, &err, "decode"))
 	err = errors.New("next value")
-	n.leave(&err)
+	n.leave(1, &err)
 	assert.EqualError(t, err, "next value")
 }

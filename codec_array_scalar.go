@@ -115,7 +115,7 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 			base := sliceType.UnsafeGetIndex(ptr, size)
 			d.fill(unsafe.Slice((*T)(base), n), r)
 			if r.Error != nil {
-				r.Error = fmt.Errorf("reading %s: %w", sliceType.String(), r.Error)
+				r.addErrorContext("reading " + sliceType.String())
 				return
 			}
 			size += n
@@ -123,7 +123,7 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.Error = fmt.Errorf("%v: %w", sliceType, r.Error)
+		r.addErrorContext(sliceType.String())
 	}
 }
 

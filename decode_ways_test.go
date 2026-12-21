@@ -25,7 +25,7 @@ type decodeOutcome struct {
 }
 
 // decodeAllWays decodes data with api into a typed value from newTyped, a generic value, a stream and
-// ReadNext, typed and generic from a stream of unknown length, and skips it as a record with no wanted fields.
+// ReadNext, typed and generic from a stream of unknown length, and skips the fields of a record.
 func decodeAllWays(api avro.API, schema avro.Schema, newTyped func() any, data []byte) []decodeOutcome {
 	typed := newTyped()
 	typedErr := api.Unmarshal(schema, data, typed)
@@ -45,15 +45,18 @@ func decodeAllWays(api avro.API, schema avro.Schema, newTyped func() any, data [
 	var unsizedGeneric any
 	unsizedGenericErr := api.NewDecoder(schema, hideLength(data)).Decode(&unsizedGeneric)
 
-	return []decodeOutcome{
+	outcomes := []decodeOutcome{
 		{way: "typed", value: typed, err: typedErr},
 		{way: "generic", value: generic, generic: true, err: genericErr},
 		{way: "stream", value: stream, err: streamErr},
 		{way: "ReadNext", value: next, generic: true, err: r.Error},
 		{way: "stream of unknown length", value: unsized, unknownLength: true, err: unsizedErr},
 		{way: "generic from a stream of unknown length", value: unsizedGeneric, generic: true, unknownLength: true, err: unsizedGenericErr},
-		{way: "skip", err: api.Unmarshal(schema, data, &struct{}{})},
 	}
+	if schema.Type() == avro.Record {
+		outcomes = append(outcomes, decodeOutcome{way: "skip", err: api.Unmarshal(schema, data, &struct{}{})})
+	}
+	return outcomes
 }
 
 // hideLength reads data one byte at a time and hides its length, as a network stream would.

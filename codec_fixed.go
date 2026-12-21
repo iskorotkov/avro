@@ -96,18 +96,18 @@ func createEncoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValEncoder {
 	}
 }
 
-type fixedUint64Codec [8]byte
+type fixedUint64Codec struct{}
 
-func (c *fixedUint64Codec) Decode(ptr unsafe.Pointer, r *Reader) {
-	buffer := c[:]
-	r.Read(buffer)
-	*(*uint64)(ptr) = binary.BigEndian.Uint64(buffer)
+func (*fixedUint64Codec) Decode(ptr unsafe.Pointer, r *Reader) {
+	var v uint64
+	for range 8 {
+		v = v<<8 | uint64(r.readByte())
+	}
+	*(*uint64)(ptr) = v
 }
 
-func (c *fixedUint64Codec) Encode(ptr unsafe.Pointer, w *Writer) {
-	buffer := c[:]
-	binary.BigEndian.PutUint64(buffer, *(*uint64)(ptr))
-	_, _ = w.Write(buffer)
+func (*fixedUint64Codec) Encode(ptr unsafe.Pointer, w *Writer) {
+	w.buf = binary.BigEndian.AppendUint64(w.buf, *(*uint64)(ptr))
 }
 
 type fixedCodec struct {

@@ -366,7 +366,7 @@ func TestIsValidDefault(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := isValidDefault(test.schemaFn(), test.def)
+			got, ok := (&defaultValidator{}).validate(test.schemaFn(), test.def)
 
 			assert.Equal(t, test.wantOk, ok)
 			if ok {

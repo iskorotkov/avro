@@ -82,7 +82,7 @@ func TestIsRecursive_ConcurrentSearchesAgree(t *testing.T) {
 			rec := cache.Get("R" + strconv.Itoa(i)).(*RefSchema).Schema().(*RecordSchema)
 			done.Go(func() {
 				start.Wait()
-				got[i] = isRecursive(rec)
+				got[i] = (levelsOf(rec) > 0)
 			})
 		}
 		start.Done()
@@ -138,7 +138,7 @@ func checkSchemaFacts(t *testing.T, pick func(n int) int) {
 	for _, rec := range records {
 		facts := factsOf(rec)
 
-		require.Equal(t, reaches(rec, rec), facts.recursive, "recursive %s", rec.Name())
+		require.Equal(t, reaches(rec, rec), facts.levels > 0, "recursive %s", rec.Name())
 		if exact[rec] >= math.MaxInt {
 			continue
 		}

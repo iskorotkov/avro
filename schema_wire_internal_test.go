@@ -20,7 +20,7 @@ func TestValuesWithoutInputOf(t *testing.T) {
 		{name: "array of nulls counts its items as they are read", schema: `{"type":"array","items":"null"}`, want: 0},
 		{name: "union counts its branch as it is read", schema: `["null","int"]`, want: 0},
 		{name: "empty record", schema: `{"type":"record","name":"R","fields":[]}`, want: 1},
-		{name: "record of an int and nulls", schema: `{"type":"record","name":"R","fields":[{"name":"a","type":"int"},{"name":"b","type":"null"},{"name":"c","type":"null"}]}`, want: 2},
+		{name: "record of an int and nulls", schema: `{"type":"record","name":"R","fields":[{"name":"a","type":"int"},{"name":"b","type":"null"},{"name":"c","type":"null"}]}`, want: 3},
 		{
 			// A record that holds itself without a union, array or map has no finite value: decoding it builds values
 			// until it fails, so it counts as unbounded.

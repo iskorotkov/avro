@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -35,14 +36,14 @@ type ValEncoder interface {
 
 // ReadVal parses Avro value and stores the result in the value pointed to by obj.
 func (r *Reader) ReadVal(schema Schema, obj any) {
-	decoder := r.cfg.getDecoderFromCache(schema.CacheFingerprint(), reflect2.RTypeOf(obj))
+	decoder := r.cachedDecoder(schema, reflect2.RTypeOf(obj))
 	if decoder == nil {
 		typ := reflect2.TypeOf(obj)
 		if typ.Kind() != reflect.Pointer {
 			r.ReportError("ReadVal", "can only unmarshal into pointer")
 			return
 		}
-		decoder = r.cfg.DecoderOf(schema, typ)
+		decoder = r.decoderOf(schema, typ)
 	}
 
 	ptr := reflect2.PtrOf(obj)
@@ -52,6 +53,25 @@ func (r *Reader) ReadVal(schema Schema, obj any) {
 	}
 
 	decoder.Decode(ptr, r)
+}
+
+func (r *Reader) cachedDecoder(schema Schema, rtype uintptr) ValDecoder {
+	if r.ownDecoders == nil {
+		return r.cfg.getDecoderFromCache(schema.CacheFingerprint(), rtype)
+	}
+	if dec, ok := r.ownDecoders[contextKey{schema: schema, rtype: rtype}]; ok {
+		return dec
+	}
+	return nil
+}
+
+func (r *Reader) decoderOf(schema Schema, typ reflect2.Type) ValDecoder {
+	if r.ownDecoders == nil {
+		return r.cfg.DecoderOf(schema, typ)
+	}
+	dec := newValueDecoder(r.cfg, schema, typ)
+	r.ownDecoders[contextKey{schema: schema, rtype: typ.RType()}] = dec
+	return dec
 }
 
 // WriteVal writes the Avro encoding of obj.
@@ -71,10 +91,14 @@ func (c *frozenConfig) DecoderOf(schema Schema, typ reflect2.Type) ValDecoder {
 		return decoder
 	}
 
-	ptrType := typ.(*reflect2.UnsafePtrType)
-	decoder = &valueDecoder{values: valuesWithoutInputOf(schema), decoder: decoderOfType(newDecoderContext(c), schema, ptrType.Elem())}
+	decoder = newValueDecoder(c, schema, typ)
 	c.addDecoderToCache(schema.CacheFingerprint(), rtype, decoder)
 	return decoder
+}
+
+func newValueDecoder(cfg *frozenConfig, schema Schema, typ reflect2.Type) ValDecoder {
+	ptrType := typ.(*reflect2.UnsafePtrType)
+	return &valueDecoder{values: valuesWithoutInputOf(schema), decoder: decoderOfType(newDecoderContext(cfg), schema, ptrType.Elem())}
 }
 
 // valueDecoder decodes one whole value, which owns its nesting depth, element budgets and deep error,
@@ -133,57 +157,71 @@ func (d *deferEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	d.encoder.Encode(ptr, w)
 }
 
-// nestsRecord reports whether the encoder of rec for typ counts toward the nesting depth: rec can contain itself,
-// the only way data nests without limit, and typ holds the record itself, as a struct or a map of strings to any
-// value does. A pointer passes the record on to the encoder of the type that holds it.
-func nestsRecord(rec *RecordSchema, typ reflect2.Type) bool {
+// encoderLevels returns how many nesting levels the encoder of rec for typ counts: those of rec when it can contain
+// itself, the only way data nests without limit, and typ holds the record itself, as a struct or a map of strings to
+// any value does. A pointer passes the record on to the encoder of the type that holds it.
+func encoderLevels(rec *RecordSchema, typ reflect2.Type) int {
 	switch typ.Kind() {
 	case reflect.Struct:
-		return isRecursive(rec)
+		return levelsOf(rec)
 	case reflect.Map:
 		mapType := typ.(reflect2.MapType)
-		return mapType.Key().Kind() == reflect.String && mapType.Elem().Kind() == reflect.Interface && isRecursive(rec)
-	default:
-		return false
+		if mapType.Key().Kind() == reflect.String && mapType.Elem().Kind() == reflect.Interface {
+			return levelsOf(rec)
+		}
 	}
+	return 0
 }
 
 // nestedEncoder bounds the nesting depth of the value encoded by encoder, which also stops cyclic values.
 // It stands in for the encoder of a recursive record while that is built, as deferEncoder does for other records,
 // so each level costs one call.
 type nestedEncoder struct {
+	levels  int
 	encoder ValEncoder
 }
 
 func (e *nestedEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
-	if !w.enterNested() {
+	if !w.enterNested(e.levels) {
 		return
 	}
-	defer w.leaveNested()
+	defer w.leaveNested(e.levels)
 	e.encoder.Encode(ptr, w)
+}
+
+// contextKey identifies a record codec within one build. Records are told apart by identity: references lead back to
+// the record itself, and a fingerprint would print the whole schema below each nested record again.
+type contextKey struct {
+	schema Schema
+	rtype  uintptr
 }
 
 type decoderContext struct {
 	cfg      *frozenConfig
-	decoders map[cacheKey]ValDecoder
+	decoders map[contextKey]ValDecoder
+	// skips holds the decoders of skipped records, shared by all fields that skip them.
+	skips map[Schema]ValDecoder
+	// late guards the maps once decoding has started, when unions still add the decoders of branches they reach.
+	late sync.Mutex
 }
 
 func newDecoderContext(cfg *frozenConfig) *decoderContext {
 	return &decoderContext{
 		cfg:      cfg,
-		decoders: make(map[cacheKey]ValDecoder),
+		decoders: make(map[contextKey]ValDecoder),
+		skips:    make(map[Schema]ValDecoder),
 	}
 }
 
 type encoderContext struct {
 	cfg      *frozenConfig
-	encoders map[cacheKey]ValEncoder
+	encoders map[contextKey]ValEncoder
 }
 
 func newEncoderContext(cfg *frozenConfig) *encoderContext {
 	return &encoderContext{
 		cfg:      cfg,
-		encoders: make(map[cacheKey]ValEncoder),
+		encoders: make(map[contextKey]ValEncoder),
 	}
 }
 
@@ -208,7 +246,7 @@ func decoderOfType(d *decoderContext, schema Schema, typ reflect2.Type) ValDecod
 	case Record:
 		return createDecoderOfRecord(d, schema.(*RecordSchema), typ)
 	case Ref:
-		key := cacheKey{fingerprint: schema.(*RefSchema).Schema().CacheFingerprint(), rtype: typ.RType()}
+		key := contextKey{schema: schema.(*RefSchema).Schema(), rtype: typ.RType()}
 		if dec, f := d.decoders[key]; f {
 			return dec
 		}
@@ -273,9 +311,9 @@ func encoderOfType(e *encoderContext, schema Schema, typ reflect2.Type) ValEncod
 		return createEncoderOfNative(schema.(*PrimitiveSchema), typ)
 	case Record:
 		rec := schema.(*RecordSchema)
-		key := cacheKey{fingerprint: schema.CacheFingerprint(), rtype: typ.RType()}
-		if nestsRecord(rec, typ) {
-			nested := &nestedEncoder{}
+		key := contextKey{schema: schema, rtype: typ.RType()}
+		if levels := encoderLevels(rec, typ); levels > 0 {
+			nested := &nestedEncoder{levels: levels}
 			e.encoders[key] = nested
 			nested.encoder = createEncoderOfRecord(e, rec, typ)
 			return nested
@@ -285,7 +323,7 @@ func encoderOfType(e *encoderContext, schema Schema, typ reflect2.Type) ValEncod
 		defEnc.encoder = createEncoderOfRecord(e, rec, typ)
 		return defEnc.encoder
 	case Ref:
-		key := cacheKey{fingerprint: schema.(*RefSchema).Schema().CacheFingerprint(), rtype: typ.RType()}
+		key := contextKey{schema: schema.(*RefSchema).Schema(), rtype: typ.RType()}
 		if enc, f := e.encoders[key]; f {
 			return enc
 		}

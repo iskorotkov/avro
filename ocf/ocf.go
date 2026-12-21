@@ -83,7 +83,8 @@ func WithDecoderConfig(wCfg avro.API) DecoderFunc {
 }
 
 // WithDecoderSchemaCache sets the schema cache for the decoder.
-// If not specified, defaults to avro.DefaultSchemaCache.
+// If not specified, each decoder uses a cache of its own, so that the types a file defines
+// stay out of the schemas that the rest of the program parses.
 func WithDecoderSchemaCache(cache *avro.SchemaCache) DecoderFunc {
 	return func(cfg *decoderConfig) {
 		cfg.SchemaCache = cache
@@ -143,7 +144,7 @@ type Decoder struct {
 func NewDecoder(r io.Reader, opts ...DecoderFunc) (*Decoder, error) {
 	cfg := decoderConfig{
 		DecoderConfig: avro.DefaultConfig,
-		SchemaCache:   avro.DefaultSchemaCache,
+		SchemaCache:   &avro.SchemaCache{},
 		CodecOptions: codecOptions{
 			DeflateCompressionLevel: flate.DefaultCompression,
 		},
@@ -208,7 +209,13 @@ func (d *Decoder) Decode(v any) error {
 
 	d.count--
 
-	return d.decoder.Decode(v)
+	err := d.decoder.Decode(v)
+	if err != nil {
+		// The next value starts where this one should have ended, so nothing after it can be read.
+		d.count = 0
+		d.reader.Error = err
+	}
+	return err
 }
 
 // Error returns the last reader error.

@@ -873,7 +873,7 @@ func TestDecoder_DefaultsCountTowardTheValueLimits(t *testing.T) {
 		{
 			// Each item takes no input, and its default string of 1000 bytes shares the bytes of the encoded default.
 			name:   "items that only build a long string default",
-			cfg:    Config{MaxValuesWithoutInput: 1000},
+			cfg:    Config{MaxValuesWithoutInput: 4000},
 			writer: emptyWriter,
 			reader: `{"type":"array","items":{"type":"record","name":"W","fields":[{"name":"s","type":"string","default":"` + strings.Repeat("x", 1000) + `"}]}}`,
 			data:   append(EncodeIntToBytes(200), 0x00),

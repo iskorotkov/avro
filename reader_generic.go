@@ -258,11 +258,11 @@ func byteSliceToArray(b []byte, size int) any {
 
 // readRecord reads rec, counting it toward `Config.MaxDepth` when it can contain itself, as typed decoding does.
 func (r *Reader) readRecord(rec *RecordSchema) map[string]any {
-	if isRecursive(rec) {
-		if !r.enterNested() {
+	if levels := levelsOf(rec); levels > 0 {
+		if !r.enterNested(levels) {
 			return nil
 		}
-		defer r.leaveNested()
+		defer r.leaveNested(levels)
 	}
 	obj := make(map[string]any, len(rec.Fields()))
 	for _, field := range rec.Fields() {

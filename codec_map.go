@@ -90,7 +90,7 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 			d.decoder.Decode(elemPtr, r)
 			if r.Error != nil {
-				r.Error = fmt.Errorf("reading map[string]%s: %w", d.elemType.String(), r.Error)
+				r.addErrorContext("reading map[string]" + d.elemType.String())
 				return
 			}
 
@@ -103,7 +103,7 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.Error = fmt.Errorf("%v: %w", d.mapType, r.Error)
+		r.addErrorContext(d.mapType.String())
 	}
 }
 
@@ -170,7 +170,7 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 			elemPtr := d.elemType.UnsafeNew()
 			d.decoder.Decode(elemPtr, r)
 			if r.Error != nil {
-				r.Error = fmt.Errorf("reading %s: %w", d.mapType.String(), r.Error)
+				r.addErrorContext("reading " + d.mapType.String())
 				return
 			}
 
@@ -183,7 +183,7 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.Error = fmt.Errorf("%v: %w", d.mapType, r.Error)
+		r.addErrorContext(d.mapType.String())
 	}
 }
 

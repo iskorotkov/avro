@@ -6,10 +6,10 @@ import (
 )
 
 func createSkipDecoder(schema Schema) ValDecoder {
-	return createSkipDecoderWithCache(schema, make(map[[32]byte]ValDecoder))
+	return createSkipDecoderWithCache(schema, make(map[Schema]ValDecoder))
 }
 
-func createSkipDecoderWithCache(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
+func createSkipDecoderWithCache(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	switch schema.Type() {
 	case Null:
 		return &nullCodec{}
@@ -36,20 +36,19 @@ func createSkipDecoderWithCache(schema Schema, cache map[[32]byte]ValDecoder) Va
 		return &bytesSkipDecoder{}
 
 	case Record:
-		fingerprint := schema.CacheFingerprint()
-		if decoder, ok := cache[fingerprint]; ok {
+		if decoder, ok := cache[schema]; ok {
 			return decoder
 		}
 
 		rec := schema.(*RecordSchema)
-		decoder := &recordSkipDecoder{nested: isRecursive(rec)}
-		cache[fingerprint] = decoder
+		decoder := &recordSkipDecoder{levels: levelsOf(rec)}
+		cache[schema] = decoder
 		decoder.decoders = skipDecodersOfFields(rec, cache)
 		return decoder
 
 	case Ref:
 		ref := schema.(*RefSchema).Schema()
-		if decoder, ok := cache[ref.CacheFingerprint()]; ok {
+		if decoder, ok := cache[ref]; ok {
 			return decoder
 		}
 		return createSkipDecoderWithCache(ref, cache)
@@ -116,7 +115,7 @@ func (c *bytesSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 	r.SkipBytes()
 }
 
-func skipDecodersOfFields(rec *RecordSchema, cache map[[32]byte]ValDecoder) []ValDecoder {
+func skipDecodersOfFields(rec *RecordSchema, cache map[Schema]ValDecoder) []ValDecoder {
 	decoders := make([]ValDecoder, len(rec.Fields()))
 	for i, field := range rec.Fields() {
 		decoders[i] = createSkipDecoderWithCache(field.Type(), cache)
@@ -125,17 +124,17 @@ func skipDecodersOfFields(rec *RecordSchema, cache map[[32]byte]ValDecoder) []Va
 }
 
 type recordSkipDecoder struct {
-	// nested marks a record that can contain itself, whose values count toward the nesting depth.
-	nested   bool
+	// levels is how many nesting levels each value counts, zero for a record that cannot contain itself.
+	levels   int
 	decoders []ValDecoder
 }
 
 func (d *recordSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
-	if d.nested {
-		if !r.enterNested() {
+	if d.levels > 0 {
+		if !r.enterNested(d.levels) {
 			return
 		}
-		defer r.leaveNested()
+		defer r.leaveNested(d.levels)
 	}
 	for _, decoder := range d.decoders {
 		decoder.Decode(nil, r)
@@ -155,7 +154,7 @@ func (c *enumSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 	}
 }
 
-func skipDecoderOfArray(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
+func skipDecoderOfArray(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	arr := schema.(*ArraySchema)
 	decoder := chargeOnStart("decode array", arr.item().valuesWithoutInput, createSkipDecoderWithCache(arr.Items(), cache))
 
@@ -195,7 +194,7 @@ func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 	}
 }
 
-func skipDecoderOfMap(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
+func skipDecoderOfMap(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	m := schema.(*MapSchema)
 	decoder := chargeOnStart("decode map", m.value().valuesWithoutInput, createSkipDecoderWithCache(m.Values(), cache))
 
@@ -236,7 +235,7 @@ func (d *mapSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 	}
 }
 
-func skipDecoderOfUnion(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
+func skipDecoderOfUnion(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	union := schema.(*UnionSchema)
 
 	decoders := make([]ValDecoder, len(union.Types()))

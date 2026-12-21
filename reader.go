@@ -39,8 +39,11 @@ type Reader struct {
 	loaded int
 	// immutable marks an in-memory buf that is never written, so strings read from it may share its bytes.
 	immutable bool
-	limits    readerLimits
-	Error     error
+	// ownDecoders holds the decoders of a reader of container file data, whose schemas come with the data and must not
+	// pile up in the shared cache. It is nil for other readers.
+	ownDecoders map[contextKey]ValDecoder
+	limits      readerLimits
+	Error       error
 }
 
 // NewReader creates a new Reader.
@@ -53,6 +56,9 @@ func NewReader(r io.Reader, bufSize int, opts ...ReaderFunc) *Reader {
 		opt(reader)
 	}
 	reader.sized = sizedReader(r)
+	if _, ok := r.(inMemoryReader); ok {
+		reader.ownDecoders = map[contextKey]ValDecoder{}
+	}
 	reader.buf = make([]byte, max(0, reader.cfg.getReadBufSize()))
 	return reader
 }
@@ -82,6 +88,7 @@ func (r *Reader) Reset(b []byte) *Reader {
 	r.tail = len(b)
 	r.loaded = 0
 	r.immutable = false
+	r.limits = readerLimits{}
 	return r
 }
 

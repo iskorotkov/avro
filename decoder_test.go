@@ -293,7 +293,8 @@ func TestDecoder_ValuesWithoutInputAreCapped(t *testing.T) {
 	}
 	nullRecord := `{"type":"record","name":"Z","fields":[` + strings.Join(nulls, ",") + `]}`
 	intAndNulls := `{"type":"record","name":"Z","fields":[{"name":"i","type":"int"},` + strings.Join(nulls, ",") + `]}`
-	const atDefault = 1 << 20
+	// An item that takes no bytes counts as 16 values.
+	const atDefault = 1 << 16
 	block := func(n int, item []byte) []byte {
 		return append(append(avro.EncodeIntToBytes(n), bytes.Repeat(item, n)...), 0x00)
 	}
@@ -325,14 +326,14 @@ func TestDecoder_ValuesWithoutInputAreCapped(t *testing.T) {
 		{
 			// Each inner array alone fits the limit; the fifth goes over it only because they share it.
 			name:      "nested arrays within the shared limit",
-			cfg:       avro.Config{MaxValuesWithoutInput: 100},
+			cfg:       avro.Config{MaxValuesWithoutInput: 2000},
 			fieldType: `{"type":"array","items":{"type":"array","items":"null"}}`,
 			newTyped:  func() any { return &struct{ F [][]struct{} }{} },
 			data:      block(4, block(30, nil)),
 		},
 		{
 			name:      "nested arrays over the shared limit",
-			cfg:       avro.Config{MaxValuesWithoutInput: 100},
+			cfg:       avro.Config{MaxValuesWithoutInput: 2000},
 			fieldType: `{"type":"array","items":{"type":"array","items":"null"}}`,
 			newTyped:  func() any { return &struct{ F [][]struct{} }{} },
 			data:      block(5, block(30, nil)),

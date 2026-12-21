@@ -33,17 +33,34 @@ type itemShape struct {
 	// minWireSize is a lower bound on the input bytes one item takes.
 	minWireSize int
 	// valuesWithoutInput is the number of values one item builds that take no bytes, such as nulls and empty records.
+	// It is zero when the bytes of the item always allow for them.
 	valuesWithoutInput int
 }
 
 // shapeOf returns the shape of a value of schema.
 func shapeOf(schema Schema) itemShape {
-	return itemShape{minWireSize: minWireSize(schema), valuesWithoutInput: valuesWithoutInputOf(schema)}
+	size := minWireSize(schema)
+	return itemShape{minWireSize: size, valuesWithoutInput: chargedValues(valuesWithoutInputOf(schema), size)}
+}
+
+// chargedValues returns what to charge for an item that builds values without input and takes at least minWireSize
+// bytes: nothing when those bytes allow for all of them.
+func chargedValues(values, minWireSize int) int {
+	if values/valuesPerInputByte < minWireSize {
+		return 0
+	}
+	return values
 }
 
 // item returns the shape of one item of s.
 func (s *ArraySchema) item() itemShape {
-	return s.itemShape.get(func() itemShape { return shapeOf(s.items) })
+	return s.itemShape.get(func() itemShape {
+		shape := shapeOf(s.items)
+		if shape.minWireSize == 0 {
+			shape.valuesWithoutInput = saturatingMul(shape.valuesWithoutInput, valuesPerEmptyItem)
+		}
+		return shape
+	})
 }
 
 // value returns the shape of one value of s.
@@ -56,7 +73,7 @@ func (s *UnionSchema) branchValuesWithoutInput() []int {
 	return s.branchValues.get(func() []int {
 		values := make([]int, len(s.types))
 		for i, t := range s.types {
-			values[i] = valuesWithoutInputOf(t)
+			values[i] = chargedValues(valuesWithoutInputOf(t), saturatingAdd(1, minWireSize(t)))
 		}
 		return values
 	})

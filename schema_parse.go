@@ -540,8 +540,12 @@ func parseDecimalLogicalType(size int, props map[string]any) LogicalSchema {
 	return decType
 }
 
+// maxDecimalPrecision is the highest precision of a decimal. Each value costs a power of ten with as many digits as its
+// scale, which the precision bounds.
+const maxDecimalPrecision = 1000
+
 func newDecimalLogicalType(size, prec, scale int) LogicalSchema {
-	if prec <= 0 {
+	if prec <= 0 || prec > maxDecimalPrecision {
 		return nil
 	}
 

@@ -12,13 +12,13 @@ import (
 )
 
 func createDecoderOfRecord(d *decoderContext, schema *RecordSchema, typ reflect2.Type) ValDecoder {
-	key := cacheKey{fingerprint: schema.CacheFingerprint(), rtype: typ.RType()}
+	key := contextKey{schema: schema, rtype: typ.RType()}
 
 	// A record decoder is registered before its fields are built, so a field that holds the record again
 	// reaches it directly.
 	switch typ.Kind() {
 	case reflect.Struct:
-		dec := &structDecoder{typ: typ, nested: isRecursive(schema)}
+		dec := &structDecoder{typ: typ, levels: levelsOf(schema)}
 		d.decoders[key] = dec
 		dec.fields = structDecoderFields(d, schema, typ)
 		return dec
@@ -28,7 +28,7 @@ func createDecoderOfRecord(d *decoderContext, schema *RecordSchema, typ reflect2
 		if mapType.Key().Kind() != reflect.String || mapType.Elem().Kind() != reflect.Interface {
 			break
 		}
-		dec := &recordMapDecoder{mapType: typ.(*reflect2.UnsafeMapType), elemType: mapType.Elem(), nested: isRecursive(schema)}
+		dec := &recordMapDecoder{mapType: typ.(*reflect2.UnsafeMapType), elemType: mapType.Elem(), levels: levelsOf(schema)}
 		d.decoders[key] = dec
 		dec.fields = recordMapDecoderFields(d, schema, dec.elemType)
 		return dec
@@ -75,7 +75,7 @@ func structDecoderFields(d *decoderContext, rec *RecordSchema, typ reflect2.Type
 	for _, field := range rec.Fields() {
 		if field.action == FieldIgnore {
 			fields = append(fields, &structFieldDecoder{
-				decoder: createSkipDecoder(field.Type()),
+				decoder: createSkipDecoderWithCache(field.Type(), d.skips),
 			})
 			continue
 		}
@@ -101,7 +101,7 @@ func structDecoderFields(d *decoderContext, rec *RecordSchema, typ reflect2.Type
 			}
 
 			fields = append(fields, &structFieldDecoder{
-				decoder: createSkipDecoder(field.Type()),
+				decoder: createSkipDecoderWithCache(field.Type(), d.skips),
 			})
 			continue
 		}
@@ -139,17 +139,17 @@ type structFieldDecoder struct {
 
 type structDecoder struct {
 	typ reflect2.Type
-	// nested marks a record that can contain itself, whose values count toward the nesting depth.
-	nested bool
+	// levels is how many nesting levels each value counts, zero for a record that cannot contain itself.
+	levels int
 	fields []*structFieldDecoder
 }
 
 func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
-	if d.nested {
-		if !r.enterNested() {
+	if d.levels > 0 {
+		if !r.enterNested(d.levels) {
 			return
 		}
-		defer r.leaveNested()
+		defer r.leaveNested(d.levels)
 	}
 
 	for _, field := range d.fields {
@@ -183,7 +183,7 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 		if r.Error != nil {
 			if !errors.Is(r.Error, io.EOF) {
-				r.Error = fmt.Errorf("%s: %w", field.field[0].field.Name(), r.Error)
+				r.addErrorContext(field.field[0].field.Name())
 			}
 			return
 		}
@@ -294,7 +294,7 @@ func recordMapDecoderFields(d *decoderContext, rec *RecordSchema, elemType refle
 		case FieldIgnore:
 			fields[i] = recordMapDecoderField{
 				name:    field.Name(),
-				decoder: createSkipDecoder(field.Type()),
+				decoder: createSkipDecoderWithCache(field.Type(), d.skips),
 				skip:    true,
 			}
 			continue
@@ -326,17 +326,17 @@ type recordMapDecoderField struct {
 type recordMapDecoder struct {
 	mapType  *reflect2.UnsafeMapType
 	elemType reflect2.Type
-	// nested marks a record that can contain itself, whose values count toward the nesting depth.
-	nested bool
+	// levels is how many nesting levels each value counts, zero for a record that cannot contain itself.
+	levels int
 	fields []recordMapDecoderField
 }
 
 func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
-	if d.nested {
-		if !r.enterNested() {
+	if d.levels > 0 {
+		if !r.enterNested(d.levels) {
 			return
 		}
-		defer r.leaveNested()
+		defer r.leaveNested(d.levels)
 	}
 
 	if d.mapType.UnsafeIsNil(ptr) {
@@ -348,7 +348,7 @@ func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		field.decoder.Decode(elemPtr, r)
 		if r.Error != nil {
 			if !errors.Is(r.Error, io.EOF) {
-				r.Error = fmt.Errorf("%v: %w", d.mapType, r.Error)
+				r.addErrorContext(d.mapType.String())
 			}
 			return
 		}

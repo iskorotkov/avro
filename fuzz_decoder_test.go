@@ -179,6 +179,9 @@ func checkDecodeAgreement(t *testing.T, api avro.API, target fuzzTarget, outcome
 	if got := reencode(t, api, target.schema, decodeOutcome{way: "round trip", value: again}); got.value != want.value {
 		t.Fatalf("round trip re-encodes to %s, want %s", got.value, want.value)
 	}
+	if target.schema.Type() != avro.Record {
+		return
+	}
 	if err := api.Unmarshal(target.schema, want.data, &struct{}{}); err != nil {
 		t.Fatalf("skip re-encoded %x: %v", want.data, err)
 	}
