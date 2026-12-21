@@ -103,4 +103,4 @@ jobs:
         if: steps.install-go.outputs.cache-hit != 'true'
 
       - name: Run mutation tests
-        run: go run "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}" unleash --output-statuses l
+        run: go run "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}" unleash --output-statuses l --test-memory-limit 2G
