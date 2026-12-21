@@ -74,6 +74,54 @@ func TestEncoderDecoder_MaxDepth(t *testing.T) {
 	}
 }
 
+type selfHolder struct {
+	S *selfHolder `avro:"s"`
+}
+
+func TestDecoder_RecordHoldingItselfStopsAtMaxDepth(t *testing.T) {
+	defer ConfigTeardown()
+
+	// A record that holds itself without a union takes no bytes, so with the limit on values without input
+	// turned off only the depth limit ends it.
+	schema := avro.MustParse(`{"type":"record","name":"S","fields":[{"name":"s","type":"S"}]}`)
+	api := avro.Config{MaxDepth: 50, MaxValuesWithoutInput: -1}.Freeze()
+
+	for _, o := range decodeAllWays(api, schema, func() any { return &selfHolder{} }, []byte{0x00}) {
+		assert.ErrorIs(t, o.err, avro.ErrMaxDepth, o.way)
+	}
+}
+
+func TestDecoder_RecursiveRecordBehindPointersInAnArray(t *testing.T) {
+	defer ConfigTeardown()
+
+	type node struct {
+		Kids []*node `avro:"kids"`
+	}
+	schema := avro.MustParse(`{"type":"record","name":"T","fields":[{"name":"kids","type":{"type":"array","items":"T"}}]}`)
+
+	// A node with two leaves.
+	var got node
+	err := avro.Unmarshal(schema, []byte{0x04, 0x00, 0x00, 0x00}, &got)
+
+	require.NoError(t, err)
+	assert.Equal(t, node{Kids: []*node{{Kids: []*node{}}, {Kids: []*node{}}}}, got)
+}
+
+func TestEncoder_UnsupportedMapForRecursiveRecordIsNotCountedAsNesting(t *testing.T) {
+	defer ConfigTeardown()
+
+	type node struct {
+		Kids []map[string]int `avro:"kids"`
+	}
+	schema := avro.MustParse(`{"type":"record","name":"T","fields":[{"name":"kids","type":{"type":"array","items":"T"}}]}`)
+
+	// The map cannot hold a record, so it fails as unsupported even where one more level would pass the depth limit.
+	_, err := avro.Config{MaxDepth: 1}.Freeze().Marshal(schema, node{Kids: []map[string]int{{}}})
+
+	require.ErrorContains(t, err, "map[string]int is unsupported for avro record")
+	assert.NotErrorIs(t, err, avro.ErrMaxDepth)
+}
+
 type forkNode struct {
 	Left  *forkNode            `avro:"left"`
 	Right *forkNode            `avro:"right"`

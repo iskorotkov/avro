@@ -12,19 +12,32 @@ import (
 )
 
 func createDecoderOfRecord(d *decoderContext, schema *RecordSchema, typ reflect2.Type) ValDecoder {
+	key := cacheKey{fingerprint: schema.CacheFingerprint(), rtype: typ.RType()}
+
+	// A record decoder is registered before its fields are built, so a field that holds the record again
+	// reaches it directly.
 	switch typ.Kind() {
 	case reflect.Struct:
-		return nestDecoderIfRecursive(schema, decoderOfStruct(d, schema, typ))
+		dec := &structDecoder{typ: typ, nested: isRecursive(schema)}
+		d.decoders[key] = dec
+		dec.fields = structDecoderFields(d, schema, typ)
+		return dec
 
 	case reflect.Map:
-		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
-			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
+		mapType := typ.(reflect2.MapType)
+		if mapType.Key().Kind() != reflect.String || mapType.Elem().Kind() != reflect.Interface {
 			break
 		}
-		return nestDecoderIfRecursive(schema, decoderOfRecord(d, schema, typ))
+		dec := &recordMapDecoder{mapType: typ.(*reflect2.UnsafeMapType), elemType: mapType.Elem(), nested: isRecursive(schema)}
+		d.decoders[key] = dec
+		dec.fields = recordMapDecoderFields(d, schema, dec.elemType)
+		return dec
 
 	case reflect.Pointer:
-		return decoderOfPtr(d, schema, typ)
+		deferred := &deferDecoder{}
+		d.decoders[key] = deferred
+		deferred.decoder = decoderOfPtr(d, schema, typ)
+		return deferred.decoder
 
 	case reflect.Interface:
 		if ifaceType, ok := typ.(*reflect2.UnsafeIFaceType); ok {
@@ -38,14 +51,14 @@ func createDecoderOfRecord(d *decoderContext, schema *RecordSchema, typ reflect2
 func createEncoderOfRecord(e *encoderContext, schema *RecordSchema, typ reflect2.Type) ValEncoder {
 	switch typ.Kind() {
 	case reflect.Struct:
-		return nestEncoderIfRecursive(schema, encoderOfStruct(e, schema, typ))
+		return encoderOfStruct(e, schema, typ)
 
 	case reflect.Map:
 		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
 			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
 			break
 		}
-		return nestEncoderIfRecursive(schema, encoderOfRecord(e, schema, typ))
+		return encoderOfRecord(e, schema, typ)
 
 	case reflect.Pointer:
 		return encoderOfPtr(e, schema, typ)
@@ -54,8 +67,7 @@ func createEncoderOfRecord(e *encoderContext, schema *RecordSchema, typ reflect2
 	return &errorEncoder{err: fmt.Errorf("avro: %s is unsupported for avro %s", typ.String(), schema.Type())}
 }
 
-func decoderOfStruct(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
-	rec := schema.(*RecordSchema)
+func structDecoderFields(d *decoderContext, rec *RecordSchema, typ reflect2.Type) []*structFieldDecoder {
 	structDesc := describeStruct(d.cfg.getTagKey(), typ)
 
 	fields := make([]*structFieldDecoder, 0, len(rec.Fields()))
@@ -112,7 +124,7 @@ func decoderOfStruct(d *decoderContext, schema Schema, typ reflect2.Type) ValDec
 		})
 	}
 
-	return &structDecoder{typ: typ, fields: fields}
+	return fields
 }
 
 type structFieldStep struct {
@@ -126,11 +138,20 @@ type structFieldDecoder struct {
 }
 
 type structDecoder struct {
-	typ    reflect2.Type
+	typ reflect2.Type
+	// nested marks a record that can contain itself, whose values count toward the nesting depth.
+	nested bool
 	fields []*structFieldDecoder
 }
 
 func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if d.nested {
+		if !r.enterNested() {
+			return
+		}
+		defer r.leaveNested()
+	}
+
 	for _, field := range d.fields {
 		// Skip case
 		if field.field == nil {
@@ -266,10 +287,7 @@ func (e *structEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	}
 }
 
-func decoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
-	rec := schema.(*RecordSchema)
-	mapType := typ.(*reflect2.UnsafeMapType)
-
+func recordMapDecoderFields(d *decoderContext, rec *RecordSchema, elemType reflect2.Type) []recordMapDecoderField {
 	fields := make([]recordMapDecoderField, len(rec.Fields()))
 	for i, field := range rec.Fields() {
 		switch field.action {
@@ -284,7 +302,7 @@ func decoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDec
 			if field.hasDef {
 				fields[i] = recordMapDecoderField{
 					name:    field.Name(),
-					decoder: createDefaultDecoder(d, field, mapType.Elem()),
+					decoder: createDefaultDecoder(d, field, elemType),
 				}
 				continue
 			}
@@ -292,15 +310,11 @@ func decoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDec
 
 		fields[i] = recordMapDecoderField{
 			name:    field.Name(),
-			decoder: decoderOfType(d, field.Type(), mapType.Elem()),
+			decoder: decoderOfType(d, field.Type(), elemType),
 		}
 	}
 
-	return &recordMapDecoder{
-		mapType:  mapType,
-		elemType: mapType.Elem(),
-		fields:   fields,
-	}
+	return fields
 }
 
 type recordMapDecoderField struct {
@@ -312,10 +326,19 @@ type recordMapDecoderField struct {
 type recordMapDecoder struct {
 	mapType  *reflect2.UnsafeMapType
 	elemType reflect2.Type
-	fields   []recordMapDecoderField
+	// nested marks a record that can contain itself, whose values count toward the nesting depth.
+	nested bool
+	fields []recordMapDecoderField
 }
 
 func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if d.nested {
+		if !r.enterNested() {
+			return
+		}
+		defer r.leaveNested()
+	}
+
 	if d.mapType.UnsafeIsNil(ptr) {
 		d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(len(d.fields)))
 	}

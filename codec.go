@@ -133,36 +133,24 @@ func (d *deferEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	d.encoder.Encode(ptr, w)
 }
 
-// nestDecoderIfRecursive bounds the nesting depth of dec when rec can contain itself, the only way data nests without limit.
-func nestDecoderIfRecursive(rec *RecordSchema, dec ValDecoder) ValDecoder {
-	if !isRecursive(rec) {
-		return dec
+// nestsRecord reports whether the encoder of rec for typ counts toward the nesting depth: rec can contain itself,
+// the only way data nests without limit, and typ holds the record itself, as a struct or a map of strings to any
+// value does. A pointer passes the record on to the encoder of the type that holds it.
+func nestsRecord(rec *RecordSchema, typ reflect2.Type) bool {
+	switch typ.Kind() {
+	case reflect.Struct:
+		return isRecursive(rec)
+	case reflect.Map:
+		mapType := typ.(reflect2.MapType)
+		return mapType.Key().Kind() == reflect.String && mapType.Elem().Kind() == reflect.Interface && isRecursive(rec)
+	default:
+		return false
 	}
-	return &nestedDecoder{decoder: dec}
 }
 
-// nestedDecoder bounds the nesting depth of the value decoded by decoder.
-type nestedDecoder struct {
-	decoder ValDecoder
-}
-
-func (d *nestedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
-	if !r.enterNested() {
-		return
-	}
-	defer r.leaveNested()
-	d.decoder.Decode(ptr, r)
-}
-
-// nestEncoderIfRecursive bounds the nesting depth of enc when rec can contain itself, which also stops cyclic values.
-func nestEncoderIfRecursive(rec *RecordSchema, enc ValEncoder) ValEncoder {
-	if !isRecursive(rec) {
-		return enc
-	}
-	return &nestedEncoder{encoder: enc}
-}
-
-// nestedEncoder bounds the nesting depth of the value encoded by encoder.
+// nestedEncoder bounds the nesting depth of the value encoded by encoder, which also stops cyclic values.
+// It stands in for the encoder of a recursive record while that is built, as deferEncoder does for other records,
+// so each level costs one call.
 type nestedEncoder struct {
 	encoder ValEncoder
 }
@@ -218,11 +206,7 @@ func decoderOfType(d *decoderContext, schema Schema, typ reflect2.Type) ValDecod
 	case String, Bytes, Int, Long, Float, Double, Boolean:
 		return createDecoderOfNative(schema.(*PrimitiveSchema), typ)
 	case Record:
-		key := cacheKey{fingerprint: schema.CacheFingerprint(), rtype: typ.RType()}
-		defDec := &deferDecoder{}
-		d.decoders[key] = defDec
-		defDec.decoder = createDecoderOfRecord(d, schema.(*RecordSchema), typ)
-		return defDec.decoder
+		return createDecoderOfRecord(d, schema.(*RecordSchema), typ)
 	case Ref:
 		key := cacheKey{fingerprint: schema.(*RefSchema).Schema().CacheFingerprint(), rtype: typ.RType()}
 		if dec, f := d.decoders[key]; f {
@@ -288,10 +272,17 @@ func encoderOfType(e *encoderContext, schema Schema, typ reflect2.Type) ValEncod
 	case String, Bytes, Int, Long, Float, Double, Boolean:
 		return createEncoderOfNative(schema.(*PrimitiveSchema), typ)
 	case Record:
+		rec := schema.(*RecordSchema)
 		key := cacheKey{fingerprint: schema.CacheFingerprint(), rtype: typ.RType()}
+		if nestsRecord(rec, typ) {
+			nested := &nestedEncoder{}
+			e.encoders[key] = nested
+			nested.encoder = createEncoderOfRecord(e, rec, typ)
+			return nested
+		}
 		defEnc := &deferEncoder{}
 		e.encoders[key] = defEnc
-		defEnc.encoder = createEncoderOfRecord(e, schema.(*RecordSchema), typ)
+		defEnc.encoder = createEncoderOfRecord(e, rec, typ)
 		return defEnc.encoder
 	case Ref:
 		key := cacheKey{fingerprint: schema.(*RefSchema).Schema().CacheFingerprint(), rtype: typ.RType()}

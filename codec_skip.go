@@ -41,10 +41,11 @@ func createSkipDecoderWithCache(schema Schema, cache map[[32]byte]ValDecoder) Va
 			return decoder
 		}
 
-		deferred := &deferDecoder{}
-		cache[fingerprint] = deferred
-		deferred.decoder = nestDecoderIfRecursive(schema.(*RecordSchema), skipDecoderOfRecord(schema, cache))
-		return deferred.decoder
+		rec := schema.(*RecordSchema)
+		decoder := &recordSkipDecoder{nested: isRecursive(rec)}
+		cache[fingerprint] = decoder
+		decoder.decoders = skipDecodersOfFields(rec, cache)
+		return decoder
 
 	case Ref:
 		ref := schema.(*RefSchema).Schema()
@@ -115,24 +116,27 @@ func (c *bytesSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 	r.SkipBytes()
 }
 
-func skipDecoderOfRecord(schema Schema, cache map[[32]byte]ValDecoder) ValDecoder {
-	rec := schema.(*RecordSchema)
-
+func skipDecodersOfFields(rec *RecordSchema, cache map[[32]byte]ValDecoder) []ValDecoder {
 	decoders := make([]ValDecoder, len(rec.Fields()))
 	for i, field := range rec.Fields() {
 		decoders[i] = createSkipDecoderWithCache(field.Type(), cache)
 	}
-
-	return &recordSkipDecoder{
-		decoders: decoders,
-	}
+	return decoders
 }
 
 type recordSkipDecoder struct {
+	// nested marks a record that can contain itself, whose values count toward the nesting depth.
+	nested   bool
 	decoders []ValDecoder
 }
 
 func (d *recordSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
+	if d.nested {
+		if !r.enterNested() {
+			return
+		}
+		defer r.leaveNested()
+	}
 	for _, decoder := range d.decoders {
 		decoder.Decode(nil, r)
 		if r.Error != nil {
