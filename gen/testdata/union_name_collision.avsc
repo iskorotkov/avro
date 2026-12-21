@@ -1,0 +1,105 @@
+{
+  "type": "record",
+  "name": "UnionNameCollisionTest",
+  "namespace": "test.collisions",
+  "doc": "Test record with union types that could have name collisions",
+  "fields": [
+    {
+      "name": "stringWithRecordNamedString",
+      "doc": "Union of primitive string and a record named String",
+      "type": [
+        "string",
+        {
+          "type": "record",
+          "name": "String",
+          "fields": [
+            {
+              "name": "value",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "intWithRecordNamedInt",
+      "doc": "Union of primitive int and a record named Int",
+      "type": [
+        "int",
+        {
+          "type": "record",
+          "name": "Int",
+          "fields": [
+            {
+              "name": "number",
+              "type": "int"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "booleanWithRecordNamedBoolean",
+      "doc": "Union of primitive boolean and a record named Boolean",
+      "type": [
+        "boolean",
+        {
+          "type": "record",
+          "name": "Boolean",
+          "fields": [
+            {
+              "name": "flag",
+              "type": "boolean"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "arrayWithRecordNamedArray",
+      "doc": "Union of array type and a record named Array",
+      "type": [
+        {
+          "type": "array",
+          "items": "string"
+        },
+        {
+          "type": "record",
+          "name": "Array",
+          "fields": [
+            {
+              "name": "items",
+              "type": {
+                "type": "array",
+                "items": "string"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mapWithRecordNamedMap",
+      "doc": "Union of map type and a record named Map",
+      "type": [
+        {
+          "type": "map",
+          "values": "string"
+        },
+        {
+          "type": "record",
+          "name": "Map",
+          "fields": [
+            {
+              "name": "values",
+              "type": {
+                "type": "map",
+                "values": "string"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

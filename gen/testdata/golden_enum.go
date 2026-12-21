@@ -2,6 +2,7 @@
 package something
 
 import (
+	"errors"
 	"math/big"
 	"time"
 
@@ -16,6 +17,68 @@ const (
 	CardsDiamonds Cards = "DIAMONDS"
 	CardsClubs    Cards = "CLUBS"
 )
+
+// Record1InNonNullableUnionRecord2InNonNullableUnionUnion is a generated union type.
+type Record1InNonNullableUnionRecord2InNonNullableUnionUnion struct {
+	Record1InNonNullableUnion *Record1InNonNullableUnion
+	Record2InNonNullableUnion *Record2InNonNullableUnion
+}
+
+// ToAny converts the union to the value stored in the union.
+func (u *Record1InNonNullableUnionRecord2InNonNullableUnionUnion) ToAny() (any, error) {
+	if u.Record1InNonNullableUnion != nil {
+		return u.Record1InNonNullableUnion, nil
+	}
+	if u.Record2InNonNullableUnion != nil {
+		return u.Record2InNonNullableUnion, nil
+	}
+	return nil, errors.New("no value set in union Record1InNonNullableUnionRecord2InNonNullableUnionUnion")
+}
+
+// FromAny sets the union to the value passed in.
+func (u *Record1InNonNullableUnionRecord2InNonNullableUnionUnion) FromAny(v any) error {
+	switch val := v.(type) {
+	case Record1InNonNullableUnion:
+		u.Record1InNonNullableUnion = &val
+		return nil
+	case Record2InNonNullableUnion:
+		u.Record2InNonNullableUnion = &val
+		return nil
+	default:
+		return errors.New("invalid type for union Record1InNonNullableUnionRecord2InNonNullableUnionUnion")
+	}
+}
+
+// Record1InNullableUnionRecord2InNullableUnionUnion is a generated union type.
+type Record1InNullableUnionRecord2InNullableUnionUnion struct {
+	Record1InNullableUnion *Record1InNullableUnion
+	Record2InNullableUnion *Record2InNullableUnion
+}
+
+// ToAny converts the union to the value stored in the union.
+func (u *Record1InNullableUnionRecord2InNullableUnionUnion) ToAny() (any, error) {
+	if u.Record1InNullableUnion != nil {
+		return u.Record1InNullableUnion, nil
+	}
+	if u.Record2InNullableUnion != nil {
+		return u.Record2InNullableUnion, nil
+	}
+	return nil, errors.New("no value set in union Record1InNullableUnionRecord2InNullableUnionUnion")
+}
+
+// FromAny sets the union to the value passed in.
+func (u *Record1InNullableUnionRecord2InNullableUnionUnion) FromAny(v any) error {
+	switch val := v.(type) {
+	case Record1InNullableUnion:
+		u.Record1InNullableUnion = &val
+		return nil
+	case Record2InNullableUnion:
+		u.Record2InNullableUnion = &val
+		return nil
+	default:
+		return errors.New("invalid type for union Record1InNullableUnionRecord2InNullableUnionUnion")
+	}
+}
 
 // InnerRecord is a generated struct.
 type InnerRecord struct {
@@ -63,34 +126,34 @@ type Test struct {
 	// aString is just a string.
 	AString string `avro:"aString"`
 	// aBoolean is just a boolean.
-	ABoolean                        bool                   `avro:"aBoolean"`
-	AnInt                           int                    `avro:"anInt"`
-	AFloat                          float32                `avro:"aFloat"`
-	ADouble                         float64                `avro:"aDouble"`
-	ALong                           int64                  `avro:"aLong"`
-	JustBytes                       []byte                 `avro:"justBytes"`
-	PrimitiveNullableArrayUnion     *[]string              `avro:"primitiveNullableArrayUnion"`
-	InnerRecord                     InnerRecord            `avro:"innerRecord"`
-	AnEnum                          Cards                  `avro:"anEnum"`
-	AFixed                          [7]byte                `avro:"aFixed"`
-	ALogicalFixed                   avro.LogicalDuration   `avro:"aLogicalFixed"`
-	AnotherLogicalFixed             avro.LogicalDuration   `avro:"anotherLogicalFixed"`
-	MapOfStrings                    map[string]string      `avro:"mapOfStrings"`
-	MapOfRecords                    map[string]RecordInMap `avro:"mapOfRecords"`
-	ADate                           time.Time              `avro:"aDate"`
-	ADuration                       time.Duration          `avro:"aDuration"`
-	ALongTimeMicros                 time.Duration          `avro:"aLongTimeMicros"`
-	ALongTimestampMillis            time.Time              `avro:"aLongTimestampMillis"`
-	ALongTimestampMicro             time.Time              `avro:"aLongTimestampMicro"`
-	ALongTimestampNanos             time.Time              `avro:"aLongTimestampNanos"`
-	ALongLocalTimestampMillis       time.Time              `avro:"aLongLocalTimestampMillis"`
-	ALongLocalTimestampMicros       time.Time              `avro:"aLongLocalTimestampMicros"`
-	ALongLocalTimestampNanos        time.Time              `avro:"aLongLocalTimestampNanos"`
-	ABytesDecimal                   *big.Rat               `avro:"aBytesDecimal"`
-	ARecordArray                    []RecordInArray        `avro:"aRecordArray"`
-	NullableRecordUnion             *RecordInNullableUnion `avro:"nullableRecordUnion"`
-	NonNullableRecordUnion          any                    `avro:"nonNullableRecordUnion"`
-	NullableRecordUnionWith3Options any                    `avro:"nullableRecordUnionWith3Options"`
-	Ref                             Record2InNullableUnion `avro:"ref"`
-	UUID                            string                 `avro:"uuid"`
+	ABoolean                        bool                                                     `avro:"aBoolean"`
+	AnInt                           int                                                      `avro:"anInt"`
+	AFloat                          float32                                                  `avro:"aFloat"`
+	ADouble                         float64                                                  `avro:"aDouble"`
+	ALong                           int64                                                    `avro:"aLong"`
+	JustBytes                       []byte                                                   `avro:"justBytes"`
+	PrimitiveNullableArrayUnion     *[]string                                                `avro:"primitiveNullableArrayUnion"`
+	InnerRecord                     InnerRecord                                              `avro:"innerRecord"`
+	AnEnum                          Cards                                                    `avro:"anEnum"`
+	AFixed                          [7]byte                                                  `avro:"aFixed"`
+	ALogicalFixed                   avro.LogicalDuration                                     `avro:"aLogicalFixed"`
+	AnotherLogicalFixed             avro.LogicalDuration                                     `avro:"anotherLogicalFixed"`
+	MapOfStrings                    map[string]string                                        `avro:"mapOfStrings"`
+	MapOfRecords                    map[string]RecordInMap                                   `avro:"mapOfRecords"`
+	ADate                           time.Time                                                `avro:"aDate"`
+	ADuration                       time.Duration                                            `avro:"aDuration"`
+	ALongTimeMicros                 time.Duration                                            `avro:"aLongTimeMicros"`
+	ALongTimestampMillis            time.Time                                                `avro:"aLongTimestampMillis"`
+	ALongTimestampMicro             time.Time                                                `avro:"aLongTimestampMicro"`
+	ALongTimestampNanos             time.Time                                                `avro:"aLongTimestampNanos"`
+	ALongLocalTimestampMillis       time.Time                                                `avro:"aLongLocalTimestampMillis"`
+	ALongLocalTimestampMicros       time.Time                                                `avro:"aLongLocalTimestampMicros"`
+	ALongLocalTimestampNanos        time.Time                                                `avro:"aLongLocalTimestampNanos"`
+	ABytesDecimal                   *big.Rat                                                 `avro:"aBytesDecimal"`
+	ARecordArray                    []RecordInArray                                          `avro:"aRecordArray"`
+	NullableRecordUnion             *RecordInNullableUnion                                   `avro:"nullableRecordUnion"`
+	NonNullableRecordUnion          *Record1InNonNullableUnionRecord2InNonNullableUnionUnion `avro:"nonNullableRecordUnion"`
+	NullableRecordUnionWith3Options *Record1InNullableUnionRecord2InNullableUnionUnion       `avro:"nullableRecordUnionWith3Options"`
+	Ref                             Record2InNullableUnion                                   `avro:"ref"`
+	UUID                            string                                                   `avro:"uuid"`
 }
