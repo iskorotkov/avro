@@ -2,6 +2,8 @@ package avro_test
 
 import (
 	"bytes"
+	"encoding/binary"
+	"strconv"
 	"testing"
 	"time"
 
@@ -293,5 +295,151 @@ func TestEncoderDecoder_DeepErrorDoesNotCarryOverToNextValue(t *testing.T) {
 		if assert.Error(t, o.err, o.way) {
 			assert.NotErrorIs(t, o.err, avro.ErrMaxDepth, o.way)
 		}
+	}
+}
+
+// nestedBlocksPayload is input of size bytes that opens depth blocks inside one another, each claiming as many items
+// as the input left could hold, and then ends in an invalid varint.
+func nestedBlocksPayload(size, depth, itemSize int, itemPrefix []byte) []byte {
+	const maxCountSize = 4
+	data := make([]byte, 0, size)
+	for range depth {
+		data = binary.AppendVarint(data, int64((size-len(data)-maxCountSize)/itemSize))
+		data = append(data, itemPrefix...)
+	}
+	return append(data, bytes.Repeat([]byte{0x80}, size-len(data))...)
+}
+
+func TestDecoder_NestedBlocksDoNotEachClaimTheSameInput(t *testing.T) {
+	defer ConfigTeardown()
+
+	type arrayNode struct {
+		Children []arrayNode `avro:"children"`
+	}
+	type mapNode struct {
+		Children map[string]mapNode `avro:"children"`
+	}
+	type textMapNode struct {
+		Children map[*textUnmarshallerInt]textMapNode `avro:"children"`
+	}
+	const (
+		arraySchema = `{"type":"record","name":"N","fields":[{"name":"children","type":{"type":"array","items":"N"}}]}`
+		mapSchema   = `{"type":"record","name":"N","fields":[{"name":"children","type":{"type":"map","values":"N"}}]}`
+	)
+	arrays := nestedBlocksPayload(60_000, 5_000, 1, nil)
+	maps := nestedBlocksPayload(60_000, 5_000, 3, []byte{0x02, '1'})
+
+	tests := []struct {
+		name     string
+		schema   string
+		newTyped func() any
+		data     []byte
+	}{
+		{name: "arrays", schema: arraySchema, newTyped: func() any { return &arrayNode{} }, data: arrays},
+		{name: "maps", schema: mapSchema, newTyped: func() any { return &mapNode{} }, data: maps},
+		{name: "maps with text keys", schema: mapSchema, newTyped: func() any { return &textMapNode{} }, data: maps},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := avro.MustParse(test.schema)
+
+			var outcomes []decodeOutcome
+			allocated := allocatedBytes(func() {
+				outcomes = decodeAllWays(avro.DefaultConfig, schema, test.newTyped, test.data)
+			})
+
+			for _, o := range outcomes {
+				assert.Error(t, o.err, o.way)
+			}
+			assert.Less(t, allocated, uint64(64<<20))
+		})
+	}
+}
+
+func TestDecoder_DefaultsInsideABlockAreNotCheckedAgainstItsInput(t *testing.T) {
+	defer ConfigTeardown()
+
+	writer := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"a","type":"long"}]}}`)
+	reader := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[
+		{"name":"a","type":"long"},
+		{"name":"b","type":{"type":"array","items":"long"},"default":[1,2]}
+	]}}`)
+	resolved, err := avro.NewSchemaCompatibility().Resolve(reader, writer)
+	require.NoError(t, err)
+
+	type item struct {
+		A int64   `avro:"a"`
+		B []int64 `avro:"b"`
+	}
+	data, err := avro.Marshal(writer, make([]item, 100))
+	require.NoError(t, err)
+
+	var got []item
+	err = avro.Unmarshal(resolved, data, &got)
+
+	require.NoError(t, err)
+	require.Len(t, got, 100)
+	assert.Equal(t, item{B: []int64{1, 2}}, got[0])
+}
+
+func TestDecoder_NestedBlocksOfValidDataDecodeEveryWay(t *testing.T) {
+	defer ConfigTeardown()
+
+	arrays := make([][]int64, 100)
+	maps := make(map[string]map[string]int64, 100)
+	for i := range arrays {
+		arrays[i] = []int64{1, 2, 3}
+		maps[strconv.Itoa(i)] = map[string]int64{"1": 1}
+	}
+
+	tests := []struct {
+		name     string
+		schema   string
+		value    any
+		newTyped func() any
+	}{
+		{
+			name:   "arrays",
+			schema: recordOfFields(`{"name":"v","type":{"type":"array","items":{"type":"array","items":"long"}}}`),
+			value:  arrays,
+			newTyped: func() any {
+				return &struct {
+					V [][]int64 `avro:"v"`
+				}{}
+			},
+		},
+		{
+			name:   "maps",
+			schema: recordOfFields(`{"name":"v","type":{"type":"map","values":{"type":"map","values":"long"}}}`),
+			value:  maps,
+			newTyped: func() any {
+				return &struct {
+					V map[string]map[string]int64 `avro:"v"`
+				}{}
+			},
+		},
+		{
+			name:   "maps with text keys",
+			schema: recordOfFields(`{"name":"v","type":{"type":"map","values":{"type":"map","values":"long"}}}`),
+			value:  maps,
+			newTyped: func() any {
+				return &struct {
+					V map[*textUnmarshallerInt]map[*textUnmarshallerInt]int64 `avro:"v"`
+				}{}
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := avro.MustParse(test.schema)
+			data, err := largeBlock().Marshal(schema, map[string]any{"id": 1, "v": test.value})
+			require.NoError(t, err)
+
+			for _, o := range decodeAllWays(avro.DefaultConfig, schema, test.newTyped, data) {
+				assert.NoError(t, o.err, o.way)
+			}
+		})
 	}
 }

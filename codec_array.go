@@ -74,10 +74,12 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		}
 
 		// Grow by what the input backs so a forged count cannot allocate ahead of it.
+		owed := r.owe(l, d.item.minWireSize)
 		for end := size + l; size < end; {
 			next := size + r.allocItems(end-size, d.chunk, d.item.minWireSize)
 			sliceType.UnsafeGrow(ptr, next)
 			for ; size < next; size++ {
+				r.limits.owed -= owed
 				d.decoder.Decode(sliceType.UnsafeGetIndex(ptr, size), r)
 				if r.Error != nil {
 					r.Error = fmt.Errorf("reading %s: %w", d.typ.String(), r.Error)

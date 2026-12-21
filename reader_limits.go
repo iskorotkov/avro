@@ -52,6 +52,9 @@ type readerLimits struct {
 	start int
 	// withoutInput counts values built that take no bytes.
 	withoutInput int
+	// owed is the least input the items still to be decoded in the open blocks take. It is tracked only when the input
+	// length is known, so nested blocks cannot each claim the same bytes.
+	owed int
 	// helper marks a reader that decodes a field default, whose values its decoder has already charged.
 	helper bool
 }
@@ -137,11 +140,21 @@ func mapEntryWireSize(value itemShape) int {
 
 // allowBlock checks the input n items of at least minWireSize bytes take against the remaining input.
 func (r *Reader) allowBlock(op string, n, minWireSize int) bool {
-	if rem := r.remainingInput(); minWireSize > 0 && rem >= 0 && exceeds(n, minWireSize, rem) {
+	if rem := r.remainingInput(); minWireSize > 0 && rem >= 0 && exceeds(n, minWireSize, max(0, rem-r.limits.owed)) {
 		r.reportErr(op, errBlockCountExceedsInput)
 		return false
 	}
 	return true
+}
+
+// owe reserves the input an allowed block of n items takes, at least minWireSize bytes each, and returns how much of it
+// each item gives back as it starts.
+func (r *Reader) owe(n, minWireSize int) int {
+	if minWireSize == 0 || r.remainingInput() < 0 {
+		return 0
+	}
+	r.limits.owed += n * minWireSize
+	return minWireSize
 }
 
 // startItem charges the values an item builds that take no bytes to the value being decoded, as the item starts.
@@ -170,6 +183,7 @@ func (r *Reader) shareLimits(rr *Reader, fn func()) {
 	saved := r.limits
 	rr.limits = r.limits
 	rr.limits.helper = true
+	rr.limits.owed = 0
 	defer func() {
 		saved.sliceElem, saved.mapElem = rr.limits.sliceElem, rr.limits.mapElem
 		r.limits = saved
@@ -185,12 +199,13 @@ func (r *Reader) offset() int {
 
 // allocItems returns how many of the left items of an allowed block to allocate in one step. A count checked against
 // the remaining input is backed by it, as the same input filled with the smallest valid items would be, so all of them
-// are allocated at once. Any other count grows by at most chunk items as they are decoded.
+// are allocated at once. Any other count grows by at most chunk items as they are decoded, and by fewer the deeper
+// the block nests, so blocks that hold one another cannot each allocate a whole chunk.
 func (r *Reader) allocItems(left, chunk, minWireSize int) int {
 	if minWireSize > 0 && r.remainingInput() >= 0 {
 		return left
 	}
-	return min(left, chunk)
+	return min(left, max(1, chunk/(r.limits.nest.depth+1)))
 }
 
 // preallocItems returns how many items of elemSize bytes a block may allocate before they are decoded.

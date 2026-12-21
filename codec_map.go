@@ -78,7 +78,9 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 			isNil = false
 		}
 
+		owed := r.owe(l, mapEntryWireSize(d.value))
 		for range l {
+			r.limits.owed -= owed
 			keyPtr := reflect2.PtrOf(r.ReadString())
 
 			elemPtr := d.mapType.UnsafeGetIndex(ptr, keyPtr)
@@ -144,7 +146,9 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 			isNil = false
 		}
 
+		owed := r.owe(l, mapEntryWireSize(d.value))
 		for range l {
+			r.limits.owed -= owed
 			keyPtr := d.keyType.UnsafeNew()
 			keyObj := d.keyType.UnsafeIndirect(keyPtr)
 			if reflect2.IsNil(keyObj) {
