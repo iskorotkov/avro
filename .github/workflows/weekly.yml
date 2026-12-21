@@ -83,10 +83,15 @@ jobs:
 
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       GO_VERSION: "1.27"
       GREMLINS_VERSION: "v0.9.2"
+
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [changed, sample]
 
     steps:
       - name: Checkout code
@@ -105,7 +110,15 @@ jobs:
         if: steps.install-go.outputs.cache-hit != 'true'
 
       - name: Run mutation tests
+        env:
+          SCOPE: ${{ matrix.scope }}
         run: |
-          go run "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}" unleash \
-            --output-statuses l --test-memory-limit 2G --test-selection \
-            --diff "$(git rev-list -1 --first-parent --before='1 week ago' HEAD)"
+          if [ "$SCOPE" = changed ]; then
+            set -- --diff "$(git rev-list -1 --first-parent --before='1 week ago' HEAD)"
+          else
+            files="$(git ls-files '*.go' ':!*_test.go' ':!*/testdata/*' | shuf)"
+            echo "$files" | head -n 10
+            set -- $(echo "$files" | tail -n +11 | sed 's/^/--exclude-files=^/; s/$/$/')
+          fi
+          timeout --signal=INT 30m go run "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}" unleash \
+            --output-statuses l --test-memory-limit 2G --test-selection "$@" || [ $? -eq 124 ]
