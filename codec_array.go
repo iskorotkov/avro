@@ -38,31 +38,25 @@ func createEncoderOfArray(e *encoderContext, schema *ArraySchema, typ reflect2.T
 
 func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValDecoder {
 	sliceType := typ.(*reflect2.UnsafeSliceType)
+	elemSize := int(sliceType.Elem().Type1().Size())
 	item := arr.item()
-	size := int(sliceType.Elem().Type1().Size())
 	if item.minWireSize == 0 {
-		item.valuesWithoutInput = max(item.valuesWithoutInput, size/bytesPerEmptyItemValue)
-	} else {
-		item.memory = size
+		item.valuesWithoutInput = max(item.valuesWithoutInput, elemSize/bytesPerEmptyItemValue)
 	}
-	decoder := chargeOnStart("decode array", item, decoderOfType(d, arr.Items(), sliceType.Elem()))
 
 	return &arrayDecoder{
-		typ:     sliceType,
-		decoder: decoder,
-		item:    arr.item(),
-		chunk:   preallocItems(sliceType.Elem().Type1().Size()),
-		backed:  item.minWireSize > 0 && size/item.minWireSize <= maxBackedMemory,
+		typ:      sliceType,
+		decoder:  chargeOnStart("decode array", item, decoderOfType(d, arr.Items(), sliceType.Elem())),
+		item:     arr.item(),
+		elemSize: elemSize,
 	}
 }
 
 type arrayDecoder struct {
-	typ     *reflect2.UnsafeSliceType
-	decoder ValDecoder
-	item    itemShape
-	chunk   int
-	// backed reports whether the input that an item takes at least pays for its memory.
-	backed bool
+	typ      *reflect2.UnsafeSliceType
+	decoder  ValDecoder
+	item     itemShape
+	elemSize int
 }
 
 func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
@@ -82,8 +76,11 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		// Grow by what the input backs so a forged count cannot allocate ahead of it.
 		owed := r.owe(l, d.item.minWireSize)
 		for end := size + l; size < end; {
-			next := size + r.allocItems(end-size, d.chunk, d.backed)
-			growSlice(sliceType, ptr, next)
+			next := d.grow(ptr, r, size, end)
+			if r.Error != nil {
+				r.addErrorContext("reading " + d.typ.String())
+				return
+			}
 			for ; size < next; size++ {
 				r.limits.owed -= owed
 				d.decoder.Decode(sliceType.UnsafeGetIndex(ptr, size), r)
@@ -104,21 +101,31 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 }
 
-// maxDoubledSlice is the memory up to which a slice of items over bytesPerMemoryValue doubles as it grows.
-const maxDoubledSlice = 1 << 20
-
-// growSlice makes the slice at ptr n items long. A slice of large items that takes much memory gets little to spare,
-// since only its items count toward the limits.
-func growSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n int) {
-	size, spare := int(typ.Elem().Type1().Size()), typ.UnsafeCap(ptr)
-	if size < bytesPerMemoryValue || n <= spare || spare*size < maxDoubledSlice {
-		typ.UnsafeGrow(ptr, n)
-		return
+// grow makes the slice at ptr longer than its size decoded items, up to end, and returns its new length.
+func (d *arrayDecoder) grow(ptr unsafe.Pointer, r *Reader, size, end int) int {
+	next := size + r.allocItems(end-size, preallocItems(uintptr(d.elemSize)), d.item.minWireSize > 0)
+	spare := d.typ.UnsafeCap(ptr)
+	if d.elemSize < bytesPerMemoryValue || d.item.minWireSize == 0 || next <= spare {
+		d.typ.UnsafeGrow(ptr, next)
+		return next
 	}
-	slice := reflect.NewAt(typ.Type1(), ptr).Elem()
-	grown := reflect.MakeSlice(typ.Type1(), n, max(n, spare+spare/4))
-	reflect.Copy(grown, slice)
-	slice.Set(grown)
+
+	// Large items are charged as they are allocated, no more of them at once than the limits have left, unless that
+	// is too few to go on without copying the slice over and over.
+	least := max(size+1, spare+spare/4)
+	grown := min(max(next, least), spare+r.valuesLeft()/(d.elemSize/bytesPerMemoryValue))
+	if grown < next {
+		grown = max(grown, least)
+	}
+	if !r.chargeMemory(saturatingMul(grown-spare, d.elemSize)) {
+		return size
+	}
+	next = min(grown, end)
+	slice := reflect.NewAt(d.typ.Type1(), ptr).Elem()
+	items := reflect.MakeSlice(d.typ.Type1(), next, grown)
+	reflect.Copy(items, slice)
+	slice.Set(items)
+	return next
 }
 
 // emptySlice makes the slice at ptr empty but not nil, keeping the capacity it has.

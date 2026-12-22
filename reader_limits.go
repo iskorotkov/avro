@@ -38,9 +38,6 @@ const (
 	// bytesPerMemoryValue is how much memory of the Go values that decoding allocates counts as one value without input.
 	bytesPerMemoryValue = 512
 
-	// maxBackedMemory is how much memory each byte of input pays for.
-	maxBackedMemory = bytesPerMemoryValue * valuesPerInputByte
-
 	// maxRecursiveFields is how many fields of a record that can contain itself are allocated before they are decoded,
 	// since the first of them may hold the record again.
 	maxRecursiveFields = 8
@@ -252,23 +249,26 @@ func (r *Reader) owe(n, minWireSize int) int {
 }
 
 // startItem charges the values an item builds that take no bytes to the value being decoded, as the item starts.
-// Their total may exceed `Config.MaxValuesWithoutInput` by valuesPerInputByte for each byte the value has read,
+// Their total may exceed `Config.MaxValuesWithoutInput` by valuesPerInputByte for each byte of the value,
 // so input that takes few or no bytes cannot build unbounded data.
 func (r *Reader) startItem(op string, values int) bool {
 	return values == 0 || r.limits.helper || r.chargeValues(op, values)
 }
 
 func (r *Reader) chargeValues(op string, values int) bool {
-	// Neither sum can overflow: each term is at most the largest int.
-	used := uint64(values) + uint64(r.limits.withoutInput)
-	read := min(uint64(r.offset()-r.limits.start), math.MaxInt/valuesPerInputByte)
-	allowed := uint64(r.cfg.getMaxValuesWithoutInput()) + read*valuesPerInputByte
-	if used > allowed || used > math.MaxInt {
+	if values > r.valuesLeft() {
 		r.reportErr(op, ErrMaxValuesWithoutInput)
 		return false
 	}
-	r.limits.withoutInput = int(used)
+	r.limits.withoutInput += values
 	return true
+}
+
+// valuesLeft returns how many more values without input the value being decoded may build, given the bytes it has read
+// and those its open blocks still hold.
+func (r *Reader) valuesLeft() int {
+	paid := saturatingMul(r.offset()-r.limits.start+r.limits.owed, valuesPerInputByte)
+	return max(0, saturatingAdd(r.cfg.getMaxValuesWithoutInput(), paid)-r.limits.withoutInput)
 }
 
 // startBlockItem charges the values an item of an array or map builds that take no bytes, as startItem does, and the
