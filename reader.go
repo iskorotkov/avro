@@ -454,6 +454,15 @@ func (r *Reader) readBytes(fnName, op string, share bool) []byte {
 		return nil
 	}
 
+	// A longer claim than the default limit allows is allocated as it is read.
+	if size > defaultMaxByteSliceSize {
+		buf := r.readFixed(size)
+		if r.Error != nil {
+			return nil
+		}
+		return buf
+	}
+
 	buf := make([]byte, size)
 	r.Read(buf)
 	if r.Error != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/stretchr/testify/assert"
@@ -670,6 +671,36 @@ func TestDecoder_LimitsExponentOfTextIntoRat(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDecoder_LargeItemsAreNotCopiedForEveryBlock(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"},{"name":"pad","type":"string"}]}}`)
+	api := avro.Config{MaxValuesWithoutInput: 10_000}.Freeze()
+
+	// The first block uses up the limit and the bytes of every block after it make up for just its one item.
+	data := append(avro.EncodeIntToBytes(155), bytes.Repeat([]byte{0x01, 0x00}, 155)...)
+	data = append(data, bytes.Repeat(append([]byte{0x02, 0x01, 0x1a}, make([]byte, 13)...), 300)...)
+	data = append(data, 0x00)
+
+	allocated := allocatedBytes(func() {
+		var got []largeRecord
+		if err := api.Unmarshal(schema, data, &got); err != nil {
+			assert.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
+		}
+	})
+	assert.Less(t, allocated, uint64(100<<20))
+}
+
+func TestDecoder_LongClaimWithoutByteSliceLimit(t *testing.T) {
+	defer ConfigTeardown()
+
+	api := avro.Config{MaxByteSliceSize: -1}.Freeze()
+	data := binary.AppendVarint(nil, 1<<61)
+
+	var got string
+	require.Error(t, api.NewDecoder(avro.MustParse(`"string"`), iotest.OneByteReader(bytes.NewReader(data))).Decode(&got))
 }
 
 func TestDecoder_LargeItemsUseTheWholeLimit(t *testing.T) {
