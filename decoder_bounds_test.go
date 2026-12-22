@@ -602,6 +602,23 @@ func TestDecoder_LargeValuesCountTheirMemory(t *testing.T) {
 	})
 }
 
+func TestDecoder_NullUnionConvertersCountTheirMemory(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Each entry sets the ten items of the same slice to null again.
+	const entries = 2000
+	entry := append([]byte{0x02, 'k', 0x14}, make([]byte, 11)...)
+	data := append(append(avro.EncodeIntToBytes(entries), bytes.Repeat(entry, entries)...), 0x00)
+	api := avro.Config{MaxValuesWithoutInput: 10_000}.Freeze()
+
+	allocated := allocatedBytes(func() {
+		var got map[string][]largeUnion
+		err := api.Unmarshal(avro.MustParse(`{"type":"map","values":{"type":"array","items":["null","boolean"]}}`), data, &got)
+		assert.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
+	})
+	assert.Less(t, allocated, uint64(200<<20))
+}
+
 func TestDecoder_LargeItemsGetLittleToSpare(t *testing.T) {
 	defer ConfigTeardown()
 

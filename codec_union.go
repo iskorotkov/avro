@@ -80,7 +80,9 @@ func (d *unionConverterValueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		return
 	}
 	if value == nil {
-		value = d.typ.UnsafeNew()
+		if value = r.newValue(d.typ); value == nil {
+			return
+		}
 	}
 	d.typ.UnsafeSet(ptr, value)
 }
