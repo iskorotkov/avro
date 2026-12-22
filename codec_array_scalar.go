@@ -106,7 +106,7 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 		// Grow by what the input backs so a forged count cannot allocate ahead of it.
 		for end := size + l; size < end; {
 			n := r.allocItems(end-size, preallocItems(unsafe.Sizeof(*new(T))), d.item.minWireSize > 0)
-			sliceType.UnsafeGrow(ptr, size+n)
+			growSlice(sliceType, ptr, size+n)
 
 			base := sliceType.UnsafeGetIndex(ptr, size)
 			d.fill(unsafe.Slice((*T)(base), n), r)

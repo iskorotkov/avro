@@ -211,6 +211,8 @@ type decoderContext struct {
 	skips map[Schema]ValDecoder
 	// structs holds the descriptions of Go structs, since many records of a schema may decode into one.
 	structs map[uintptr]*structDescriptor
+	// defaults builds the encoders of field defaults.
+	defaults *encoderContext
 	// late guards the maps once decoding has started, when unions still add the decoders of branches they reach.
 	late sync.Mutex
 }
@@ -221,18 +223,22 @@ func newDecoderContext(cfg *frozenConfig) *decoderContext {
 		decoders: make(map[contextKey]ValDecoder),
 		skips:    make(map[Schema]ValDecoder),
 		structs:  make(map[uintptr]*structDescriptor),
+		defaults: newEncoderContext(cfg, &dynamicEncoders{}),
 	}
 }
 
 type encoderContext struct {
 	cfg      *frozenConfig
 	encoders map[contextKey]ValEncoder
+	// dynamic is shared by all encoders of one build that learn the type of a value as they encode it.
+	dynamic *dynamicEncoders
 }
 
-func newEncoderContext(cfg *frozenConfig) *encoderContext {
+func newEncoderContext(cfg *frozenConfig, dynamic *dynamicEncoders) *encoderContext {
 	return &encoderContext{
 		cfg:      cfg,
 		encoders: make(map[contextKey]ValEncoder),
+		dynamic:  dynamic,
 	}
 }
 
@@ -283,7 +289,7 @@ func decoderOfType(d *decoderContext, schema Schema, typ reflect2.Type) ValDecod
 
 func (c *frozenConfig) EncoderOf(schema Schema, typ reflect2.Type) ValEncoder {
 	if typ == nil {
-		typ = reflect2.TypeOf((*null)(nil))
+		typ = nullType
 	}
 
 	rtype := typ.RType()
@@ -292,11 +298,19 @@ func (c *frozenConfig) EncoderOf(schema Schema, typ reflect2.Type) ValEncoder {
 		return encoder
 	}
 
-	encoder = encoderOfType(newEncoderContext(c), schema, typ)
+	encoder = encoderOfValue(newEncoderContext(c, &dynamicEncoders{}), schema, typ)
+	c.addEncoderToCache(schema.CacheFingerprint(), rtype, encoder)
+	return encoder
+}
+
+var nullType = reflect2.TypeOf((*null)(nil))
+
+// encoderOfValue returns the encoder of values of typ held in an interface.
+func encoderOfValue(e *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
+	encoder := encoderOfType(e, schema, typ)
 	if typ.LikePtr() {
 		encoder = &onePtrEncoder{encoder}
 	}
-	c.addEncoderToCache(schema.CacheFingerprint(), rtype, encoder)
 	return encoder
 }
 
@@ -315,7 +329,7 @@ func encoderOfType(e *encoderContext, schema Schema, typ reflect2.Type) ValEncod
 	}
 
 	if typ.Kind() == reflect.Interface {
-		return &interfaceEncoder{schema: schema, typ: typ}
+		return &interfaceEncoder{schema: schema, typ: typ, dynamic: e.dynamic}
 	}
 
 	switch schema.Type() {

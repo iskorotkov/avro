@@ -13,12 +13,9 @@ func createDefaultDecoder(d *decoderContext, field *Field, typ reflect2.Type) Va
 	fn := func(def any) ([]byte, error) {
 		defaultType := reflect2.TypeOf(def)
 		if defaultType == nil {
-			defaultType = reflect2.TypeOf((*null)(nil))
+			defaultType = nullType
 		}
-		defaultEncoder := encoderOfType(newEncoderContext(cfg), field.Type(), defaultType)
-		if defaultType.LikePtr() {
-			defaultEncoder = &onePtrEncoder{defaultEncoder}
-		}
+		defaultEncoder := encoderOfValue(d.defaults, field.Type(), defaultType)
 		w := cfg.borrowWriter()
 		defer cfg.returnWriter(w)
 
@@ -70,7 +67,7 @@ func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	rr.immutable = true
 
 	r.shareLimits(rr, func() { d.decoder.Decode(ptr, rr) })
-	if isLimitError(rr.Error) {
+	if rr.Error != nil && isLimitError(rr.Error) {
 		r.reportErr("decode default", rr.Error)
 	}
 }

@@ -3,6 +3,7 @@ package avro
 import (
 	"errors"
 	"reflect"
+	"sync"
 	"unsafe"
 
 	"github.com/modern-go/reflect2"
@@ -65,8 +66,9 @@ func (d *efaceDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 }
 
 type interfaceEncoder struct {
-	schema Schema
-	typ    reflect2.Type
+	schema  Schema
+	typ     reflect2.Type
+	dynamic *dynamicEncoders
 }
 
 func (e *interfaceEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
@@ -78,5 +80,28 @@ func (e *interfaceEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 		return
 	}
 
-	w.WriteVal(e.schema, obj)
+	e.dynamic.encode(w, e.schema, obj)
+}
+
+// dynamicEncoders holds the encoders of values whose type is only known as they are encoded. Schemas are told apart by
+// identity, as in a contextKey: a fingerprint walks all that a schema reaches, for each of the schemas that reach it.
+type dynamicEncoders struct {
+	encoders sync.Map // map[contextKey]ValEncoder
+}
+
+func (d *dynamicEncoders) encode(w *Writer, schema Schema, val any) {
+	if ref, ok := schema.(*RefSchema); ok {
+		schema = ref.Schema()
+	}
+	key := contextKey{schema: schema, rtype: reflect2.RTypeOf(val)}
+	encoder, ok := d.encoders.Load(key)
+	if !ok {
+		typ := reflect2.TypeOf(val)
+		if typ == nil {
+			typ = nullType
+		}
+		encoder = encoderOfValue(newEncoderContext(w.cfg, d), schema, typ)
+		d.encoders.Store(key, encoder)
+	}
+	encoder.(ValEncoder).Encode(reflect2.PtrOf(val), w)
 }

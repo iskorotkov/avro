@@ -1807,12 +1807,13 @@ func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
 			return nil, false
 		}
 
-		valid := maps.Clone(m)
+		valid := make(map[string]any, len(m))
 		for _, field := range schema.(*RecordSchema).Fields() {
 			// A field is missing while its record is being parsed: the default holds the record it belongs to.
 			if field == nil {
 				return nil, false
 			}
+			d.values += len(field.Name()) / bytesPerDefaultValue
 			v, given := m[field.Name()]
 			if !given && field.hasDef {
 				valid[field.Name()] = field.def

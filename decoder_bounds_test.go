@@ -826,3 +826,27 @@ func TestEncoderDecoder_FixedUint64IsConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDecoder_StreamedSliceKeepsItemsAsItGrows(t *testing.T) {
+	defer ConfigTeardown()
+
+	const items = 40_000
+	type padded struct {
+		N   int64 `avro:"n"`
+		Pad [10]*int64
+	}
+	data := avro.EncodeIntToBytes(items)
+	for i := range items {
+		data = binary.AppendVarint(data, int64(i))
+	}
+	data = append(data, 0x00)
+	schema := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"n","type":"long"}]}}`)
+
+	var got []padded
+	require.NoError(t, avro.NewDecoderForSchema(schema, iotest.HalfReader(bytes.NewReader(data))).Decode(&got))
+
+	require.Len(t, got, items)
+	for i, item := range got {
+		require.Equal(t, int64(i), item.N)
+	}
+}

@@ -205,3 +205,31 @@ func TestParse_IgnoresDecimalOfNoBytes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, schema.(*avro.FixedSchema).Logical())
 }
+
+func TestParse_CountsFieldNamesOfFilledDefaults(t *testing.T) {
+	fields := func(n int, schema string) string {
+		all := make([]string, n)
+		for i := range all {
+			all[i] = fmt.Sprintf(schema, i)
+		}
+		return strings.Join(all, ",")
+	}
+	// Each of the uses fills in a field whose name counts as 64 values.
+	schema := func(uses int) string {
+		held := `{"type":"record","name":"R","fields":[{"name":"` + strings.Repeat("n", 1024) + `","type":"int","default":1}]}`
+		return `{"type":"record","name":"T","fields":[{"name":"r","type":` + held + `},` + fields(uses, `{"name":"f%d","type":"R","default":{}}`) + `]}`
+	}
+
+	_, err := parseAlone(schema(3000))
+	require.NoError(t, err)
+
+	_, err = parseAlone(schema(5000))
+	assert.ErrorContains(t, err, "hold more than 250000 values")
+}
+
+func TestParse_DropsDefaultsOfUnknownFields(t *testing.T) {
+	schema, err := parseAlone(`{"type":"record","name":"T","fields":[{"name":"f","type":{"type":"record","name":"R","fields":[{"name":"a","type":"int"}]},"default":{"a":1,"b":"unknown"}}]}`)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]any{"a": 1}, schema.(*avro.RecordSchema).Fields()[0].Default())
+}

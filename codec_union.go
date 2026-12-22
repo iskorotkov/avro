@@ -167,14 +167,14 @@ func (d *mapUnionDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 func encoderOfMapUnion(e *encoderContext, union *UnionSchema, _ reflect2.Type) ValEncoder {
 	return &mapUnionEncoder{
-		cfg:    e.cfg,
-		schema: union,
+		schema:  union,
+		dynamic: e.dynamic,
 	}
 }
 
 type mapUnionEncoder struct {
-	cfg    *frozenConfig
-	schema *UnionSchema
+	schema  *UnionSchema
+	dynamic *dynamicEncoders
 }
 
 func (e *mapUnionEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
@@ -222,14 +222,7 @@ func (e *mapUnionEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 		return
 	}
 
-	elemType := reflect2.TypeOf(val)
-	elemPtr := reflect2.PtrOf(val)
-
-	encoder := encoderOfType(newEncoderContext(e.cfg), schema, elemType)
-	if elemType.LikePtr() {
-		encoder = &onePtrEncoder{encoder}
-	}
-	encoder.Encode(elemPtr, w)
+	e.dynamic.encode(w, schema, val)
 }
 
 func decoderOfNullableUnion(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
@@ -386,7 +379,7 @@ func (d *unionNullableDecoder) clear(ptr unsafe.Pointer) {
 	*(*[]byte)(ptr) = nil
 }
 
-func encoderOfUnionConverterCodec(_ *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
+func encoderOfUnionConverterCodec(e *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
 	union := schema.(*UnionSchema)
 	var nullIdx int32
 	var nullable bool
@@ -397,6 +390,7 @@ func encoderOfUnionConverterCodec(_ *encoderContext, schema Schema, typ reflect2
 	}
 
 	return &unionConverterToAnyCodec{
+		dynamic:  e.dynamic,
 		schema:   union,
 		typ:      typ,
 		nullable: nullable,
@@ -405,6 +399,7 @@ func encoderOfUnionConverterCodec(_ *encoderContext, schema Schema, typ reflect2
 }
 
 type unionConverterToAnyCodec struct {
+	dynamic  *dynamicEncoders
 	schema   *UnionSchema
 	typ      reflect2.Type
 	nullable bool
@@ -437,7 +432,7 @@ func (e *unionConverterToAnyCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	}
 
 	elemType := typeOfUnsafePtr.Elem()
-	w.WriteVal(e.schema, elemType.Indirect(val))
+	e.dynamic.encode(w, e.schema, elemType.Indirect(val))
 }
 
 func encoderOfNullableUnion(e *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {

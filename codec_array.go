@@ -106,7 +106,7 @@ func (d *arrayDecoder) grow(ptr unsafe.Pointer, r *Reader, size, end int) int {
 	next := size + r.allocItems(end-size, preallocItems(uintptr(d.elemSize)), d.item.minWireSize > 0)
 	spare := d.typ.UnsafeCap(ptr)
 	if d.elemSize < bytesPerMemoryValue || d.item.minWireSize == 0 || next <= spare {
-		d.typ.UnsafeGrow(ptr, next)
+		growSlice(d.typ, ptr, next)
 		return next
 	}
 
@@ -118,11 +118,43 @@ func (d *arrayDecoder) grow(ptr unsafe.Pointer, r *Reader, size, end int) int {
 		return size
 	}
 	next = min(grown, end)
-	slice := reflect.NewAt(d.typ.Type1(), ptr).Elem()
-	items := reflect.MakeSlice(d.typ.Type1(), next, grown)
-	reflect.Copy(items, slice)
-	slice.Set(items)
+	reallocSlice(d.typ, ptr, next, grown)
 	return next
+}
+
+// growSlice makes the slice at ptr n items long, with room to spare when it has to move them.
+func growSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n int) {
+	spare := typ.UnsafeCap(ptr)
+	size := spare * int(typ.Elem().Type1().Size())
+	if n <= spare || size <= bytesPerCopy {
+		typ.UnsafeGrow(ptr, n)
+		return
+	}
+	grown := spare + spare/4
+	if size < maxDoubledSliceBytes {
+		grown = 2 * spare
+	}
+	reallocSlice(typ, ptr, n, max(n, grown))
+}
+
+const (
+	// maxDoubledSliceBytes is up to how many bytes a slice doubles as it grows.
+	maxDoubledSliceBytes = 16 << 20
+	// bytesPerCopy is how many bytes of a slice are copied at once. The garbage collector cannot interrupt a copy, and
+	// waits busily for it to end.
+	bytesPerCopy = 64 << 10
+)
+
+// reallocSlice moves the slice at ptr to a new one of n items and the given capacity.
+func reallocSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n, capacity int) {
+	slice := reflect.NewAt(typ.Type1(), ptr).Elem()
+	items := reflect.MakeSlice(typ.Type1(), n, capacity)
+	step := max(1, bytesPerCopy/max(1, int(typ.Elem().Type1().Size())))
+	for from := 0; from < slice.Len(); from += step {
+		to := min(from+step, slice.Len())
+		reflect.Copy(items.Slice(from, to), slice.Slice(from, to))
+	}
+	slice.Set(items)
 }
 
 // emptySlice makes the slice at ptr empty but not nil, keeping the capacity it has.
