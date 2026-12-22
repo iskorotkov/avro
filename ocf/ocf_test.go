@@ -3,6 +3,7 @@ package ocf_test
 import (
 	"bytes"
 	"compress/flate"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -1741,4 +1742,97 @@ func TestDecoder_ForgedBlockCountExceedsRemainingInput(t *testing.T) {
 			assert.ErrorContains(t, err, "block count exceeds remaining input")
 		})
 	}
+}
+
+// fileOf returns a file whose only block claims count values and holds data.
+func fileOf(t *testing.T, schema string, count int64, codec ocf.CodecName, data []byte) *bytes.Buffer {
+	t.Helper()
+
+	sync := [16]byte{1}
+	buf := &bytes.Buffer{}
+	enc, err := ocf.NewEncoder(schema, buf, ocf.WithCodec(codec), ocf.WithSyncBlock(sync), ocf.WithEncoderSchemaCache(&avro.SchemaCache{}))
+	require.NoError(t, err)
+	require.NoError(t, enc.Close())
+
+	w := avro.NewWriter(buf, 0)
+	w.WriteLong(count)
+	w.WriteBytes(data)
+	_, _ = w.Write(sync[:])
+	require.NoError(t, w.Flush())
+	return buf
+}
+
+func TestDecoder_ValuesWithoutInputShareOneBudget(t *testing.T) {
+	const nulls = `{"type":"record","name":"R","fields":[{"name":"i","type":"int"},{"name":"n","type":{"type":"fixed","name":"F","size":0}},
+		{"name":"a","type":"F"},{"name":"b","type":"F"},{"name":"c","type":"F"},{"name":"d","type":"F"},{"name":"e","type":"F"}]}`
+	tests := []struct {
+		name   string
+		schema string
+		count  int64
+		data   []byte
+		want   int
+	}{
+		{name: "values of no bytes", schema: `"null"`, count: math.MaxInt64, data: []byte{0x00}, want: 100},
+		// Each record builds seven values and reads one byte, which allows four of them.
+		{name: "values that build more than their bytes allow", schema: nulls, count: 1000, data: make([]byte, 1000), want: 32},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dec, err := ocf.NewDecoder(fileOf(t, test.schema, test.count, ocf.Null, test.data),
+				ocf.WithDecoderConfig(avro.Config{MaxValuesWithoutInput: 100}.Freeze()))
+			require.NoError(t, err)
+
+			got := 0
+			for dec.HasNext() && err == nil {
+				if err = dec.Decode(new(any)); err == nil {
+					got++
+				}
+			}
+
+			require.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
+			assert.Equal(t, test.want, got)
+			assert.False(t, dec.HasNext())
+		})
+	}
+}
+
+func TestDecoder_StopsAfterFailedValue(t *testing.T) {
+	dec, err := ocf.NewDecoder(fileOf(t, `"boolean"`, 3, ocf.Null, []byte{0x01, 0x05, 0x01}))
+	require.NoError(t, err)
+
+	var got bool
+	require.True(t, dec.HasNext())
+	require.NoError(t, dec.Decode(&got))
+	require.True(t, dec.HasNext())
+	decodeErr := dec.Decode(&got)
+
+	require.Error(t, decodeErr)
+	assert.False(t, dec.HasNext())
+	assert.Error(t, dec.Error())
+}
+
+func TestNewDecoder_KeepsTypesOfFilesApart(t *testing.T) {
+	const name = "KeepsTypesOfFilesApart"
+	defines := fileOf(t, `{"type":"fixed","name":"`+name+`","size":3}`, 1, ocf.Null, []byte("abc")).Bytes()
+
+	_, err := ocf.NewDecoder(bytes.NewReader(defines))
+	require.NoError(t, err)
+	assert.Nil(t, avro.DefaultSchemaCache.Get(name))
+
+	cache := &avro.SchemaCache{}
+	_, err = ocf.NewDecoder(bytes.NewReader(defines), ocf.WithDecoderSchemaCache(cache))
+	require.NoError(t, err)
+	assert.NotNil(t, cache.Get(name))
+}
+
+func TestDecoder_SnappySizeMustFitItsInput(t *testing.T) {
+	// The block claims 1 GiB of data and is followed by a checksum.
+	claimed := binary.AppendUvarint(nil, 1<<30)
+	buf := fileOf(t, `"bytes"`, 1, ocf.Snappy, append(claimed, make([]byte, 8)...))
+	dec, err := ocf.NewDecoder(buf)
+	require.NoError(t, err)
+
+	assert.False(t, dec.HasNext())
+	assert.ErrorContains(t, dec.Error(), "cannot hold the claimed decoded size")
 }

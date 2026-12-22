@@ -41,9 +41,9 @@ decoder, err := avro.NewDecoder(schema, untrustedReader)
 
 3. **MaxMapAllocSize**: Controls the total number of map entries in one decoded value, summed over all maps it contains (including skipped fields and field defaults). Default: unlimited. Set this to a reasonable value based on your expected data size.
 
-4. **MaxDepth**: Controls how many values of recursive record types (records that can contain themselves, such as linked lists or trees) may nest inside each other. Default: 10000. Zero selects the default; a negative value disables the limit, which lets deep or hostile input exhaust the stack and crash the process. Deeper data fails to decode, and cyclic Go values fail to encode. Non-recursive schemas are not affected because their nesting is fixed by the schema.
+4. **MaxDepth**: Controls how many values of recursive record types (records that can contain themselves, such as linked lists or trees) may nest inside each other. Every ten arrays, maps, unions or other records between two such values count as one more level, because they take stack too. Default: 10000. Zero selects the default; a negative value disables the limit, which lets deep or hostile input exhaust the stack and crash the process. Deeper data fails to decode, and cyclic Go values fail to encode. Non-recursive schemas are not affected because their nesting is fixed by the schema.
 
-5. **MaxValuesWithoutInput**: Controls how many values that take no bytes one decoded value may build: nulls, empty records and fixed values of size zero, and field defaults, which count what each use builds: nothing when a null or a plain number or string fills a struct field (a string shares the bytes of the default), each value when decoded generically, and each byte of the bytes and fixed values they copy, and of strings decoded into other types. The value itself and each array item, map value and union branch are counted as they start, and each byte the value has read by then allows four more, so data with a few nulls and defaults among its bytes decodes far beyond the limit, while a few bytes cannot build unbounded data. Default: 1,048,576. Zero selects the default; a negative value disables the limit, which lets a few bytes of hostile input build unbounded data.
+5. **MaxValuesWithoutInput**: Controls how many values that take no bytes one decoded value may build: nulls, empty records and fixed values of size zero, and field defaults, which count what each use builds: nothing when a null or a plain number or string fills a struct field (a string shares the bytes of the default), each value when decoded generically, and each byte of the bytes and fixed values they copy, and of strings decoded into other types. The value itself and each array item, map value and union branch are counted as they start, and each byte the value has read by then allows four more, so data with a few nulls and defaults among its bytes decodes far beyond the limit, while a few bytes cannot build unbounded data. An array item that takes no bytes counts 16 times, or once for every 16 bytes of the Go type that holds it if that is more, so an array of nulls holds at most 65,535 items by default. The values of one OCF file share one budget, as do successive values that take no bytes at all. Default: 1,048,576. Zero selects the default; a negative value disables the limit, which lets a few bytes of hostile input build unbounded data.
 
 ## Built-in Protections
 
@@ -52,7 +52,9 @@ These checks always apply and need no configuration:
 - An array or map block count must fit in the remaining input, assuming each item takes the minimum number of bytes its schema allows. A `bytes` or `string` length must fit in the remaining input as well. The remaining input is known when decoding a byte slice, a `*bytes.Reader`, `*bytes.Buffer` or `*strings.Reader`, or an OCF data block; other readers are treated as streams.
 - A count that fits in the remaining input is allocated in one step, because that input backs every item. On a stream, and for items that take no bytes, slices and maps are pre-allocated for at most 4096 items, and at most 1 MiB, and grow as items are actually decoded, so a forged count cannot allocate ahead of the data.
 - A fixed value must fit in the remaining input before it is allocated; on a stream it grows as its bytes arrive.
-- Decoding stops at the first error, so truncated or corrupt input fails fast.
+- Decoding stops at the first error, so truncated or corrupt input fails fast. An `ocf.Decoder` reads nothing more after a value fails to decode.
+- An error names at most the 32 innermost arrays, maps and records around the failure.
+- Schemas are limited when parsed: a full name or an alias is at most 1024 bytes, a field default holds at most 100,000 values including those filled in from nested defaults, a default for a fixed type larger than 4096 bytes must have its exact length, and a decimal with a precision above 1000 is read as its underlying type.
 - The limits above also apply to fields skipped because the target struct lacks them and to `Reader.ReadNext`. `Reader.ReadArrayCB` and `Reader.ReadMapCB` stream items to a callback without allocating, so they skip the element totals; `ReadMapCB` still checks map counts against the remaining input, while `ReadArrayCB` leaves validating counts to the callback because its items may have no wire representation.
 
 ## Truncated Input
@@ -75,6 +77,8 @@ An array or map count, or a fixed value, that cannot fit in the remaining input 
 
 ## Decoding untrusted OCF (Object Container Files)
 
+An OCF file carries its own schema. Each `ocf.Decoder` parses it into a schema cache of its own and keeps the decoders it builds to itself, so a file cannot change how the rest of the program resolves type names, unless a shared cache is passed with `ocf.WithDecoderSchemaCache`.
+
 OCF files contain a sequence of *blocks*. Each block declares its compressed size in a header, then carries a compressed payload (deflate, snappy, or zstandard) followed by a 16-byte sync marker. Two separate caps protect the decoder against hostile or corrupt input:
 
 ```go
@@ -96,7 +100,7 @@ Both caps default to unlimited for backward compatibility. **For untrusted input
 
 - **`null`** — no compression, no amplification. The decompressed cap is implicitly enforced by the compressed cap.
 - **`deflate`** — the cap is enforced by a `LimitReader` wrapping `io.ReadAll`. Streams that would expand past the cap error out without growing the buffer further.
-- **`snappy`** — the cap is checked against the varint length header *before* `snappy.Decode` allocates the destination buffer. A header claiming N bytes of decoded data is rejected when N exceeds the cap.
+- **`snappy`** — the cap is checked against the varint length header *before* `snappy.Decode` allocates the destination buffer. A header claiming N bytes of decoded data is rejected when N exceeds the cap, or, with or without a cap, when the block is too small to hold that much.
 - **`zstandard`** — for a decoder the library constructs itself, the cap is installed as `zstd.WithDecoderMaxMemory` at construction time, so an oversized frame is rejected *during* decoding before it is fully materialized. **A shared decoder supplied via `WithZStandardDecoder` does not get this protection:** the library cannot install `WithDecoderMaxMemory` on a decoder it does not own, so `DecodeAll` materializes the *entire* decompressed frame in memory and the OCF-level cap only rejects it afterwards. That post-decode check stops the oversized data from being *used*, but it does **not** prevent the allocation — a small block can still OOM the process. If you process untrusted input with a shared decoder, you **must** construct that decoder yourself with `zstd.WithDecoderMaxMemory` set, or simply not share a decoder.
 
 ### Reading OCF metadata (header)

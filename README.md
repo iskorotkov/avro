@@ -34,6 +34,9 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 - **Bug fix:** `Unmarshal`, `Decoder.Decode` and `Reader.ReadNext` return an error wrapping `io.ErrUnexpectedEOF` when the input ends inside a value instead of silently returning a partially filled value; `Decoder.Decode` still returns `io.EOF` at a clean value boundary; `Reader.ReadBytes` and `Reader.ReadString` return `nil`/`""` when they fail, and `soe` `DecodeUnverified` fails with `io.ErrUnexpectedEOF` when the payload after the header is empty or truncated
 - **Bug fix:** a union branch index outside the `int` range fails with `unknown union type` on every decode path instead of being truncated to a valid branch; before, only `Reader.ReadNext` rejected it
 - **Bug fix:** an enum symbol index outside the `int` range fails with `unknown enum symbol` on every decode path instead of being truncated to a valid symbol
+- **Security:** schemas are limited when parsed: names and aliases to 1024 bytes, field defaults to 100,000 values, and the default of a fixed type over 4096 bytes to its exact length; a decimal with a precision above 1000 is read as its underlying type
+- **Breaking:** an OCF decoder uses a schema cache of its own unless `ocf.WithDecoderSchemaCache` is given, instead of `avro.DefaultSchemaCache`, and stops at the first value that fails to decode
+- **Bug fix:** a union decoded into a struct that does not implement `UnionConverter` returns an error; a null union leaves a reused slice empty; a `bytes` decimal decodes into a `big.Rat` held by value; `uint64` values of a fixed type can be encoded and decoded concurrently
 - **Feature:** limit violations can be matched with `errors.Is` against the exported `ErrMaxDepth`, `ErrMaxSliceAllocSize`, `ErrMaxMapAllocSize`, `ErrMaxByteSliceSize` and `ErrMaxValuesWithoutInput`; an array or map count that cannot fit in the remaining input is reported as truncated input, wrapping `io.ErrUnexpectedEOF`
 - **Go 1.26+ required:** minimum Go version raised to 1.26; codebase updated to use latest Go idioms
 - **CI updated:** tested on Go 1.26 and 1.27; tools (golangci-lint, gotestsum) pinned via `go.mod` `tool` directive
@@ -245,12 +248,12 @@ When processing untrusted Avro data, it is important to configure protection aga
 - `Config.MaxByteSliceSize` - Restricts the maximum size of `bytes` and `string` types (default: `1MiB`)
 - `Config.MaxSliceAllocSize` - Limits the total number of array elements in one decoded value (default: unlimited)
 - `Config.MaxMapAllocSize` - Limits the total number of map entries in one decoded value (default: unlimited)
-- `Config.MaxDepth` - Limits how deeply recursive records (such as linked lists and trees) nest when decoding and encoding (default: `10000`, negative disables)
-- `Config.MaxValuesWithoutInput` - Limits the values that take no bytes, such as nulls, empty records and field defaults, that one decoded value builds; each byte the value has read allows four more (default: `1048576`, negative disables)
+- `Config.MaxDepth` - Limits how deeply recursive records (such as linked lists and trees) nest when decoding and encoding, where every ten arrays, maps, unions or other records in between count as one more level (default: `10000`, negative disables)
+- `Config.MaxValuesWithoutInput` - Limits the values that take no bytes, such as nulls, empty records and field defaults, that one decoded value builds; each byte the value has read allows four more, and an array item that takes no bytes counts at least 16 times (default: `1048576`, negative disables)
 
 Independently of these options, array and map counts must fit in the remaining input when it is known (byte slices, `bytes.Reader`, `bytes.Buffer`, `strings.Reader`), with other readers allocation grows in chunks as items are decoded, and a fixed value must fit in the remaining input before it is allocated.
 
-`MaxSliceAllocSize`, `MaxMapAllocSize` and `MaxValuesWithoutInput` are budgets per decoded value: all arrays (or maps) inside one value, including skipped fields and field defaults, share them, and the budget is reset for the next value.
+`MaxSliceAllocSize`, `MaxMapAllocSize` and `MaxValuesWithoutInput` are budgets per decoded value: all arrays (or maps) inside one value, including skipped fields and field defaults, share them, and the budget is reset for the next value, except that the values of one OCF file share one `MaxValuesWithoutInput` budget, as do successive values that take no bytes.
 
 For comprehensive security considerations and configuration requirements, please refer to [SECURITY.md](SECURITY.md).
 

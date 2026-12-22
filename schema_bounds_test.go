@@ -1,0 +1,162 @@
+package avro_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/iskorotkov/avro/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// parseAlone parses schema apart from the types other tests define.
+func parseAlone(schema string) (avro.Schema, error) {
+	return avro.ParseWithCache(schema, "", &avro.SchemaCache{})
+}
+
+func TestParse_LimitsWhatDefaultsHold(t *testing.T) {
+	// Each level holds the one below twice, and every record is filled in from the defaults of its fields.
+	doubled := func(levels int) string {
+		fields := []string{`{"name":"f0","type":{"type":"record","name":"L0","fields":[{"name":"v","type":"int","default":1}]}}`}
+		for i := 1; i <= levels; i++ {
+			below := fmt.Sprintf(`"L%d"`, i-1)
+			fields = append(fields, fmt.Sprintf(`{"name":"f%d","type":{"type":"record","name":"L%[1]d","fields":[{"name":"a","type":%s,"default":{}},{"name":"b","type":%[2]s,"default":{}}]}}`, i, below))
+		}
+		return strings.Join(fields, ",")
+	}
+	fixed := func(size int, def string) string {
+		return fmt.Sprintf(`{"name":"f","type":{"type":"fixed","name":"F","size":%d},"default":"%s"}`, size, def)
+	}
+
+	tests := []struct {
+		name    string
+		field   string
+		wantErr string
+	}{
+		{name: "record that holds itself", field: `{"name":"f","type":"R","default":{}}`, wantErr: "invalid default"},
+		{name: "array of the record it belongs to", field: `{"name":"f","type":{"type":"array","items":"R"},"default":[{}]}`, wantErr: "invalid default"},
+		{name: "records doubled a few times", field: doubled(8)},
+		{name: "records doubled many times", field: doubled(40), wantErr: "more than 100000 values"},
+		{name: "short default of a small fixed", field: fixed(4096, "a")},
+		{name: "short default of a large fixed", field: fixed(4097, "a"), wantErr: "invalid default"},
+		{name: "whole default of a large fixed", field: fixed(4097, strings.Repeat("a", 4097))},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := parseAlone(`{"type":"record","name":"R","fields":[` + test.field + `]}`)
+
+			if test.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, test.wantErr)
+		})
+	}
+}
+
+func TestNewField_LeavesDefaultUnchanged(t *testing.T) {
+	schema, err := parseAlone(`{"type":"record","name":"R","fields":[{"name":"a","type":"int","default":1}]}`)
+	require.NoError(t, err)
+	items := []any{map[string]any{}}
+
+	field, err := avro.NewField("f", avro.NewArraySchema(schema), avro.WithDefault(items))
+
+	require.NoError(t, err)
+	assert.Equal(t, []any{map[string]any{}}, items)
+	assert.Equal(t, []any{map[string]any{"a": 1}}, field.Default())
+}
+
+func TestParse_LimitsNameLength(t *testing.T) {
+	name := func(length int) string { return strings.Repeat("n", length) }
+
+	tests := []struct {
+		name    string
+		schema  string
+		wantErr string
+	}{
+		{name: "longest name", schema: `{"type":"fixed","size":1,"name":"` + name(1024) + `"}`},
+		{name: "longer name", schema: `{"type":"fixed","size":1,"name":"` + name(1025) + `"}`, wantErr: "name is longer than 1024 bytes"},
+		{name: "longer with its namespace", schema: `{"type":"fixed","size":1,"name":"nn","namespace":"` + name(1022) + `"}`, wantErr: "name is longer than 1024 bytes"},
+		{name: "longer alias", schema: `{"type":"fixed","size":1,"name":"n","aliases":["` + name(1025) + `"]}`, wantErr: "alias is longer than 1024 bytes"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := parseAlone(test.schema)
+
+			if test.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, test.wantErr)
+		})
+	}
+}
+
+func TestParse_IgnoresDecimalOfHugePrecision(t *testing.T) {
+	tests := []struct {
+		precision int
+		want      bool
+	}{
+		{precision: 1000, want: true},
+		{precision: 1001, want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(fmt.Sprint(test.precision), func(t *testing.T) {
+			schema, err := parseAlone(fmt.Sprintf(`{"type":"bytes","logicalType":"decimal","precision":%d,"scale":2}`, test.precision))
+
+			require.NoError(t, err)
+			assert.Equal(t, test.want, schema.(*avro.PrimitiveSchema).Logical() != nil)
+		})
+	}
+}
+
+func TestSchema_StringIsCanonicalAndLinear(t *testing.T) {
+	const everyType = `{"name":"a.R","type":"record","fields":[` +
+		`{"name":"none","type":{"name":"a.E","type":"error","fields":[]}},` +
+		`{"name":"enum","type":{"name":"a.S","type":"enum","symbols":["X","Y"]}},` +
+		`{"name":"many","type":{"type":"array","items":{"type":"map","values":["null","a.R",{"name":"a.F","type":"fixed","size":2}]}}},` +
+		`{"name":"int","type":"int"}]}`
+	schema, err := parseAlone(everyType)
+	require.NoError(t, err)
+	assert.Equal(t, everyType, schema.String())
+
+	list := func(n int, format string) string {
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = fmt.Sprintf(format, i)
+		}
+		return strings.Join(parts, ",")
+	}
+	nested := `"int"`
+	for i := range 1000 {
+		nested = fmt.Sprintf(`{"name":"R%d","type":"record","fields":[{"name":"a","type":%s}]}`, i, nested)
+	}
+	tests := []struct {
+		name   string
+		schema string
+	}{
+		{name: "nested records", schema: nested},
+		{name: "nested arrays", schema: wrapSchema(2000, `{"type":"array","items":`, `"int"`)},
+		{name: "nested maps", schema: wrapSchema(2000, `{"type":"map","values":`, `"int"`)},
+		{name: "wide record", schema: `{"name":"R","type":"record","fields":[` + list(2000, `{"name":"f%d","type":"int"}`) + `]}`},
+		{name: "wide enum", schema: `{"name":"E","type":"enum","symbols":[` + list(2000, `"S%d"`) + `]}`},
+		{name: "wide union", schema: `[` + list(2000, `{"name":"F%d","type":"fixed","size":1}`) + `]`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema, err := parseAlone(test.schema)
+			require.NoError(t, err)
+
+			var got string
+			allocated := allocatedBytes(func() { got = schema.String() })
+
+			assert.Equal(t, test.schema, got)
+			assert.Less(t, allocated, uint64(20*len(got)))
+		})
+	}
+}
