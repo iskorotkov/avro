@@ -201,6 +201,8 @@ type decoderContext struct {
 	decoders map[contextKey]ValDecoder
 	// skips holds the decoders of skipped records, shared by all fields that skip them.
 	skips map[Schema]ValDecoder
+	// structs holds the descriptions of Go structs, since many records of a schema may decode into one.
+	structs map[uintptr]*structDescriptor
 	// late guards the maps once decoding has started, when unions still add the decoders of branches they reach.
 	late sync.Mutex
 }
@@ -210,6 +212,7 @@ func newDecoderContext(cfg *frozenConfig) *decoderContext {
 		cfg:      cfg,
 		decoders: make(map[contextKey]ValDecoder),
 		skips:    make(map[Schema]ValDecoder),
+		structs:  make(map[uintptr]*structDescriptor),
 	}
 }
 

@@ -2,6 +2,10 @@ package avro
 
 import (
 	"encoding"
+	"errors"
+	"math/big"
+	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/modern-go/reflect2"
@@ -64,10 +68,31 @@ func (c textMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	if r.Error != nil || !r.chargeMemory(len(b)) {
 		return
 	}
+	if _, isRat := unmarshaler.(*big.Rat); isRat && hasLargeExponent(string(b)) {
+		r.ReportError("decode text", "exponent of a number is too large")
+		return
+	}
 	err := unmarshaler.UnmarshalText(b)
 	if err != nil {
 		r.ReportError("textMarshalerCodec", err.Error())
 	}
+}
+
+// maxRatExponent is the largest exponent of a text that decodes into a big.Rat, which holds all digits it stands for.
+const maxRatExponent = 1000
+
+// hasLargeExponent reports whether the number in text has an exponent beyond maxRatExponent.
+func hasLargeExponent(text string) bool {
+	marks := "eEpP"
+	if digits := strings.TrimLeft(text, "+-"); strings.HasPrefix(digits, "0x") || strings.HasPrefix(digits, "0X") {
+		marks = "pP"
+	}
+	i := strings.LastIndexAny(text, marks)
+	if i < 0 {
+		return false
+	}
+	exponent, err := strconv.Atoi(strings.ReplaceAll(text[i+1:], "_", ""))
+	return errors.Is(err, strconv.ErrRange) || exponent > maxRatExponent || exponent < -maxRatExponent
 }
 
 func (c textMarshalerCodec) Encode(ptr unsafe.Pointer, w *Writer) {

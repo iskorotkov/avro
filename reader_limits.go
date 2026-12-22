@@ -291,7 +291,7 @@ func (r *Reader) shareLimits(rr *Reader, fn func()) {
 	rr.limits = r.limits
 	rr.limits.helper = true
 	rr.limits.owed = 0
-	rr.limits.start = rr.offset() - (r.offset() - r.limits.start)
+	rr.limits.start = rr.offset() - (r.offset() - r.limits.start + r.limits.owed)
 	defer func() {
 		saved.withoutInput, saved.memory = rr.limits.withoutInput, rr.limits.memory
 		saved.sliceElem, saved.mapElem = rr.limits.sliceElem, rr.limits.mapElem

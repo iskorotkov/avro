@@ -53,6 +53,7 @@ These checks always apply and need no configuration:
 - A count that fits in the remaining input is allocated in one step, because that input backs every item. On a stream, and for items that take no bytes, slices and maps are pre-allocated for at most 4096 items, and at most 1 MiB, and grow as items are actually decoded, so a forged count cannot allocate ahead of the data.
 - A fixed value must fit in the remaining input before it is allocated; on a stream it grows as its bytes arrive.
 - Decoding stops at the first error, so truncated or corrupt input fails fast. An `ocf.Decoder` reads nothing more after a value fails to decode.
+- Text decoded into a `big.Rat` may have an exponent of at most 1000, since the number holds every digit it stands for.
 - An error names at most the 32 innermost arrays, maps and records around the failure.
 - Schemas are limited when parsed: a full name, an alias or an enum symbol is at most 1024 bytes, the field defaults of a schema hold at most 250,000 values including those filled in from nested defaults and one for every 16 bytes of text, a default for a fixed type larger than 4096 bytes must have its exact length, and a decimal with a precision above 1000 is read as its underlying type.
 - The process makes types for at most 4096 different sizes of fixed values longer than 1024 bytes when they are decoded generically, since Go never frees a type. Decoding into a field of a fixed size is not affected.

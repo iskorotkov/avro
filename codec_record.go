@@ -68,7 +68,11 @@ func createEncoderOfRecord(e *encoderContext, schema *RecordSchema, typ reflect2
 }
 
 func structDecoderFields(d *decoderContext, rec *RecordSchema, typ reflect2.Type) []*structFieldDecoder {
-	structDesc := describeStruct(d.cfg.getTagKey(), typ)
+	structDesc, ok := d.structs[typ.RType()]
+	if !ok {
+		structDesc = describeStruct(d.cfg.getTagKey(), typ)
+		d.structs[typ.RType()] = structDesc
+	}
 
 	fields := make([]*structFieldDecoder, 0, len(rec.Fields()))
 

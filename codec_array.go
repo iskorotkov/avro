@@ -112,10 +112,9 @@ func (d *arrayDecoder) grow(ptr unsafe.Pointer, r *Reader, size, end int) int {
 
 	// Large items are charged as they are allocated, no more of them at once than the limits have left, unless that
 	// is too few to go on without copying the slice over and over.
-	least := max(size+1, spare+spare/4)
-	grown := min(max(next, least), spare+r.valuesLeft()/(d.elemSize/bytesPerMemoryValue))
+	grown := min(max(next, spare+spare/4), spare+r.valuesLeft()/(d.elemSize/bytesPerMemoryValue))
 	if grown < next {
-		grown = max(grown, least)
+		grown = max(grown, spare+spare/32+1)
 	}
 	if !r.chargeMemory(saturatingMul(grown-spare, d.elemSize)) {
 		return size

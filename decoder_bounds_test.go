@@ -617,6 +617,64 @@ func TestDecoder_LargeItemsGetLittleToSpare(t *testing.T) {
 	}
 }
 
+func TestDecoder_LimitsExponentOfTextIntoRat(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(`"string"`)
+	tests := []struct {
+		text    string
+		want    *big.Rat
+		wantErr bool
+	}{
+		{text: "12.50", want: big.NewRat(25, 2)},
+		{text: "-5e-1", want: big.NewRat(-1, 2)},
+		{text: "0x1e9999", want: big.NewRat(0x1e9999, 1)},
+		{text: "1e1001", wantErr: true},
+		{text: "1E-1001", wantErr: true},
+		{text: "1p9999999", wantErr: true},
+		{text: "0x1p9_999_999", wantErr: true},
+		{text: "1e99999999999999999999", wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.text, func(t *testing.T) {
+			data, err := avro.Marshal(schema, test.text)
+			require.NoError(t, err)
+
+			got, held := new(big.Rat), big.Rat{}
+			gotErr, heldErr := avro.Unmarshal(schema, data, got), avro.Unmarshal(schema, data, &held)
+
+			if test.wantErr {
+				assert.ErrorContains(t, gotErr, "exponent of a number is too large")
+				assert.ErrorContains(t, heldErr, "exponent of a number is too large")
+				return
+			}
+			require.NoError(t, gotErr)
+			require.NoError(t, heldErr)
+			assert.Zero(t, test.want.Cmp(got))
+			assert.Zero(t, test.want.Cmp(&held))
+		})
+	}
+}
+
+func TestDecoder_LargeItemsUseTheWholeLimit(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Items of 32 KiB count 65 times each, and the limit allows for about 154 of them, whatever the size of blocks.
+	schema := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"}]}}`)
+	api := avro.Config{MaxValuesWithoutInput: 10_000}.Freeze()
+	for _, block := range []int{1, 7, 145} {
+		var data []byte
+		for range 145 / block {
+			data = append(append(data, avro.EncodeIntToBytes(block)...), make([]byte, block)...)
+		}
+
+		var got []largeRecord
+		require.NoError(t, api.Unmarshal(schema, append(data, 0x00), &got))
+		assert.Len(t, got, 145/block*block)
+	}
+}
+
 func TestDecoder_TextIntoNilInterfaceIsUnsupported(t *testing.T) {
 	defer ConfigTeardown()
 
