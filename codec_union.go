@@ -140,8 +140,8 @@ func (d *mapUnionDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		return
 	}
 
-	// In a null case, just return
 	if resSchema.Type() == Null {
+		*(*unsafe.Pointer)(ptr) = nil
 		return
 	}
 
@@ -556,10 +556,6 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	case reflect.Slice:
 		mapType := typ.(*reflect2.UnsafeSliceType)
 		newPtr = mapType.UnsafeMakeSlice(0, 0)
-
-	case reflect.Pointer:
-		elemType := typ.(*reflect2.UnsafePtrType).Elem()
-		newPtr = elemType.UnsafeNew()
 
 	default:
 		newPtr = typ.UnsafeNew()

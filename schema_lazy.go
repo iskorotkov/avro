@@ -30,7 +30,7 @@ func (l *lazy[T]) store(v T) {
 // itemShape describes a value an array or map holds, so its block count can be checked before the items
 // are decoded and each item charged as it starts.
 type itemShape struct {
-	// minWireSize is a lower bound on the input bytes one item takes.
+	// minWireSize is a lower bound on the input bytes one item takes, without the key of a map entry.
 	minWireSize int
 	// valuesWithoutInput is the number of values one item builds that take no bytes, such as nulls and empty records.
 	// It is zero when the bytes of the item always allow for them.

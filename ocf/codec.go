@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"io"
 	"math"
+	"sync"
 
 	"github.com/golang/snappy"
 	"github.com/klauspost/compress/zstd"
@@ -91,7 +92,8 @@ type DeflateCodec struct {
 
 // Decode decodes the given bytes.
 func (c *DeflateCodec) Decode(b []byte) ([]byte, error) {
-	r := flate.NewReader(bytes.NewBuffer(b))
+	r := borrowFlateReader(b)
+	defer flateReaders.Put(r)
 
 	var src io.Reader = r
 	if c.maxDecompressed > 0 && c.maxDecompressed < math.MaxInt {
@@ -108,6 +110,17 @@ func (c *DeflateCodec) Decode(b []byte) ([]byte, error) {
 	}
 
 	return data, closeErr
+}
+
+// flateReaders keeps readers for later blocks, since a file may hold many small ones.
+var flateReaders sync.Pool
+
+func borrowFlateReader(b []byte) io.ReadCloser {
+	src := bytes.NewReader(b)
+	if r, ok := flateReaders.Get().(io.ReadCloser); ok && r.(flate.Resetter).Reset(src, nil) == nil {
+		return r
+	}
+	return flate.NewReader(src)
 }
 
 // Encode encodes the given bytes.

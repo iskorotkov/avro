@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -1763,24 +1764,33 @@ func fileOf(t *testing.T, schema string, count int64, codec ocf.CodecName, data 
 }
 
 func TestDecoder_ValuesWithoutInputShareOneBudget(t *testing.T) {
-	const nulls = `{"type":"record","name":"R","fields":[{"name":"i","type":"int"},{"name":"n","type":{"type":"fixed","name":"F","size":0}},
-		{"name":"a","type":"F"},{"name":"b","type":"F"},{"name":"c","type":"F"},{"name":"d","type":"F"},{"name":"e","type":"F"}]}`
+	// Each level holds the one below twice.
+	doubled := `{"type":"record","name":"L0","fields":[]}`
+	for i := 1; i <= 9; i++ {
+		doubled = fmt.Sprintf(`{"type":"record","name":"L%d","fields":[{"name":"a","type":%s},{"name":"b","type":"L%d"}]}`, i, doubled, i-1)
+	}
+	row := func(typ string) string {
+		return `{"type":"record","name":"R","fields":[{"name":"i","type":"int"},{"name":"n","type":` + typ + `}]}`
+	}
 	tests := []struct {
-		name   string
-		schema string
-		count  int64
-		data   []byte
-		want   int
+		name    string
+		schema  string
+		limit   int
+		count   int64
+		data    []byte
+		want    int
+		wantErr error
 	}{
-		{name: "values of no bytes", schema: `"null"`, count: math.MaxInt64, data: []byte{0x00}, want: 100},
-		// Each record builds seven values and reads one byte, which allows four of them.
-		{name: "values that build more than their bytes allow", schema: nulls, count: 1000, data: make([]byte, 1000), want: 32},
+		{name: "values of no bytes", schema: `"null"`, limit: 100, count: math.MaxInt64, data: []byte{0x00}, want: 100, wantErr: avro.ErrMaxValuesWithoutInput},
+		// Each row builds 1024 values, 516 of them allowed by the row and its one byte.
+		{name: "rows that build many values", schema: row(doubled), limit: 1100, count: 1000, data: make([]byte, 1000), want: 1, wantErr: avro.ErrMaxValuesWithoutInput},
+		{name: "rows of nested records", schema: row(`{"type":"record","name":"A","fields":[{"name":"b","type":{"type":"record","name":"B","fields":[{"name":"n","type":"null"}]}}]}`), limit: 100, count: 1000, data: make([]byte, 1000), want: 1000},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			dec, err := ocf.NewDecoder(fileOf(t, test.schema, test.count, ocf.Null, test.data),
-				ocf.WithDecoderConfig(avro.Config{MaxValuesWithoutInput: 100}.Freeze()))
+				ocf.WithDecoderConfig(avro.Config{MaxValuesWithoutInput: test.limit}.Freeze()))
 			require.NoError(t, err)
 
 			got := 0
@@ -1790,7 +1800,7 @@ func TestDecoder_ValuesWithoutInputShareOneBudget(t *testing.T) {
 				}
 			}
 
-			require.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
+			require.ErrorIs(t, err, test.wantErr)
 			assert.Equal(t, test.want, got)
 			assert.False(t, dec.HasNext())
 		})
@@ -1809,7 +1819,7 @@ func TestDecoder_StopsAfterFailedValue(t *testing.T) {
 
 	require.Error(t, decodeErr)
 	assert.False(t, dec.HasNext())
-	assert.Error(t, dec.Error())
+	assert.ErrorIs(t, dec.Error(), decodeErr)
 }
 
 func TestNewDecoder_KeepsTypesOfFilesApart(t *testing.T) {

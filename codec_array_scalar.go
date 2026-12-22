@@ -92,10 +92,6 @@ type scalarArrayDecoder[T any] struct {
 func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 	sliceType := d.sliceType
 
-	if sliceType.UnsafeIsNil(ptr) {
-		sliceType.UnsafeSet(ptr, sliceType.UnsafeMakeSlice(0, 0))
-	}
-
 	var size int
 	for {
 		l, _ := r.ReadBlockHeader()
@@ -120,6 +116,10 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 			}
 			size += n
 		}
+	}
+
+	if size == 0 {
+		emptySlice(sliceType, ptr)
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {

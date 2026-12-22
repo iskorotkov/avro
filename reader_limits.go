@@ -20,12 +20,20 @@ const (
 	// `Config.MaxValuesWithoutInput`, so data with nulls and defaults among its bytes decodes however large it is.
 	valuesPerInputByte = 4
 
+	// valuesPerFileItem is how many values without input each value of a container file builds free of its budget,
+	// so a file may have any number of rows with columns of nulls.
+	valuesPerFileItem = 512
+
 	// valuesPerEmptyItem is how many values each value of an array item that takes no bytes counts as, since a count
 	// of a few bytes repeats it.
 	valuesPerEmptyItem = 16
 
 	// bytesPerEmptyItemValue is how much memory of an array item that takes no bytes counts as one value.
 	bytesPerEmptyItemValue = 16
+
+	// maxRecursiveFields is how many fields of a record that can contain itself are allocated before they are decoded,
+	// since the first of them may hold the record again.
+	maxRecursiveFields = 8
 
 	// maxErrorContexts is how many arrays, maps and records name themselves in an error, starting from the innermost.
 	maxErrorContexts = 32
@@ -62,6 +70,8 @@ type readerLimits struct {
 	start int
 	// withoutInput counts values built that take no bytes.
 	withoutInput int
+	// repeated counts those of them that items taking no bytes built, which a count of a few bytes repeats.
+	repeated int
 	// owed is the least input the items still to be decoded in the open blocks take. It is tracked only when the input
 	// length is known, so nested blocks cannot each claim the same bytes.
 	owed int
@@ -85,16 +95,23 @@ type inMemoryReader interface {
 	InMemory()
 }
 
-// beginValue starts a new per-value budget unless another value is already being decoded. The budget of values
-// without input goes on when the last value took no input, so such values cannot repeat without end, and for the values
-// of a container file, whose schema comes from the same source as its data.
+// beginValue starts a new per-value budget unless another value is already being decoded. It carries over the values
+// without input that must not add up over many values, as far as the bytes the last value read do not allow for them:
+// all of them when it read none, those that a count repeated, and, for a container file, whose schema comes from the
+// same source as its data, those beyond valuesPerFileItem.
 func (r *Reader) beginValue() {
 	if r.limits.open == 0 {
-		limits := readerLimits{start: r.offset()}
-		if r.ownDecoders != nil || limits.start == r.limits.start {
-			limits.start, limits.withoutInput = r.limits.start, r.limits.withoutInput
+		start := r.offset()
+		carried := r.limits.withoutInput
+		if read := min(start-r.limits.start, math.MaxInt/valuesPerInputByte); read > 0 {
+			if r.ownDecoders != nil {
+				carried -= valuesPerFileItem
+			} else {
+				carried = r.limits.repeated
+			}
+			carried = max(0, carried-read*valuesPerInputByte)
 		}
-		r.limits = limits
+		r.limits = readerLimits{start: start, withoutInput: carried, repeated: carried}
 	}
 	r.limits.open++
 }
@@ -214,6 +231,17 @@ func (r *Reader) startItem(op string, values int) bool {
 	return true
 }
 
+// startBlockItem charges the values an item of an array or map builds that take no bytes, as startItem does.
+func (r *Reader) startBlockItem(op string, item itemShape) bool {
+	if !r.startItem(op, item.valuesWithoutInput) {
+		return false
+	}
+	if item.minWireSize == 0 && !r.limits.helper {
+		r.limits.repeated = saturatingAdd(r.limits.repeated, item.valuesWithoutInput)
+	}
+	return true
+}
+
 // shareLimits runs fn with the helper reader rr counting its elements toward the limits of the value r is decoding,
 // so the elements of a field default count like any other. The values it builds that take no bytes are charged
 // by the default's decoder before it runs, so rr charges none.
@@ -252,6 +280,14 @@ func preallocItems(elemSize uintptr) int {
 		return maxBlockPrealloc
 	}
 	return int(max(1, min(maxBlockPrealloc, maxBlockPreallocBytes/elemSize)))
+}
+
+// preallocFields returns how many of the n fields of a record that counts levels to allocate before they are decoded.
+func preallocFields(n, levels int) int {
+	if levels > 0 {
+		return min(n, maxRecursiveFields)
+	}
+	return n
 }
 
 // exceeds reports whether n items of size bytes need more than rem bytes, without overflowing.

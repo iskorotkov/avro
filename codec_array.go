@@ -38,11 +38,11 @@ func createEncoderOfArray(e *encoderContext, schema *ArraySchema, typ reflect2.T
 
 func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValDecoder {
 	sliceType := typ.(*reflect2.UnsafeSliceType)
-	values := arr.item().valuesWithoutInput
-	if arr.item().minWireSize == 0 {
-		values = max(values, int(sliceType.Elem().Type1().Size()/bytesPerEmptyItemValue))
+	item := arr.item()
+	if item.minWireSize == 0 {
+		item.valuesWithoutInput = max(item.valuesWithoutInput, int(sliceType.Elem().Type1().Size()/bytesPerEmptyItemValue))
 	}
-	decoder := chargeOnStart("decode array", values, decoderOfType(d, arr.Items(), sliceType.Elem()))
+	decoder := chargeOnStart("decode array", item, decoderOfType(d, arr.Items(), sliceType.Elem()))
 
 	return &arrayDecoder{
 		typ:     sliceType,
@@ -62,10 +62,6 @@ type arrayDecoder struct {
 func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	var size int
 	sliceType := d.typ
-
-	if sliceType.UnsafeIsNil(ptr) {
-		sliceType.UnsafeSet(ptr, sliceType.UnsafeMakeSlice(0, 0))
-	}
 
 	for {
 		l, _ := r.ReadBlockHeader()
@@ -93,9 +89,23 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		}
 	}
 
+	if size == 0 {
+		emptySlice(sliceType, ptr)
+	}
+
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
 		r.addErrorContext(d.typ.String())
 	}
+}
+
+// emptySlice makes the slice at ptr empty but not nil, keeping the capacity it has.
+func emptySlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer) {
+	if typ.UnsafeIsNil(ptr) {
+		typ.UnsafeSet(ptr, typ.UnsafeMakeSlice(0, 0))
+		return
+	}
+	slice := (*[]struct{})(ptr)
+	*slice = (*slice)[:0]
 }
 
 func encoderOfArray(e *encoderContext, arr *ArraySchema, typ reflect2.Type) ValEncoder {

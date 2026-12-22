@@ -442,7 +442,7 @@ func (r *Reader) readBytes(fnName, op string, share bool) []byte {
 
 		_ = r.slab[size-1] // Bounds check hint to compiler.
 
-		dst := r.slab[:size]
+		dst := r.slab[:size:size]
 		r.slab = r.slab[size:]
 		copy(dst, r.buf[r.head:r.head+size])
 		r.head += size

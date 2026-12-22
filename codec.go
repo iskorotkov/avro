@@ -119,24 +119,24 @@ func (d *valueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	d.decoder.Decode(ptr, r)
 }
 
-// chargeOnStart returns dec charging the values that take no bytes each item it decodes builds as the item starts,
-// or dec itself when it builds none.
-func chargeOnStart(op string, values int, dec ValDecoder) ValDecoder {
-	if values == 0 {
+// chargeOnStart returns dec charging the values that take no bytes each item of the given shape builds as the item
+// starts, or dec itself when it builds none.
+func chargeOnStart(op string, item itemShape, dec ValDecoder) ValDecoder {
+	if item.valuesWithoutInput == 0 {
 		return dec
 	}
-	return &startItemDecoder{op: op, values: values, decoder: dec}
+	return &startItemDecoder{op: op, item: item, decoder: dec}
 }
 
 // startItemDecoder charges the values that take no bytes an item builds before decoding it.
 type startItemDecoder struct {
 	op      string
-	values  int
+	item    itemShape
 	decoder ValDecoder
 }
 
 func (d *startItemDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
-	if r.startItem(d.op, d.values) {
+	if r.startBlockItem(d.op, d.item) {
 		d.decoder.Decode(ptr, r)
 	}
 }
@@ -244,6 +244,9 @@ func decoderOfType(d *decoderContext, schema Schema, typ reflect2.Type) ValDecod
 	case String, Bytes, Int, Long, Float, Double, Boolean:
 		return createDecoderOfNative(schema.(*PrimitiveSchema), typ)
 	case Record:
+		if dec, f := d.decoders[contextKey{schema: schema, rtype: typ.RType()}]; f {
+			return dec
+		}
 		return createDecoderOfRecord(d, schema.(*RecordSchema), typ)
 	case Ref:
 		key := contextKey{schema: schema.(*RefSchema).Schema(), rtype: typ.RType()}
@@ -312,6 +315,9 @@ func encoderOfType(e *encoderContext, schema Schema, typ reflect2.Type) ValEncod
 	case Record:
 		rec := schema.(*RecordSchema)
 		key := contextKey{schema: schema, rtype: typ.RType()}
+		if enc, f := e.encoders[key]; f {
+			return enc
+		}
 		if levels := encoderLevels(rec, typ); levels > 0 {
 			nested := &nestedEncoder{levels: levels}
 			e.encoders[key] = nested

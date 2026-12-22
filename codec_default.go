@@ -37,10 +37,15 @@ func createDefaultDecoder(d *decoderContext, field *Field, typ reflect2.Type) Va
 	if err != nil {
 		return &errorDecoder{err: fmt.Errorf("decode default: %w", err)}
 	}
+	decoder := decoderOfType(d, field.Type(), typ)
+	if _, unsupported := decoder.(*errorDecoder); unsupported {
+		// A field whose type cannot hold its default keeps the value it has.
+		return &nullCodec{}
+	}
 	return &defaultDecoder{
 		data:    b,
 		values:  defaultCost(field.Default(), typ),
-		decoder: decoderOfType(d, field.Type(), typ),
+		decoder: decoder,
 	}
 }
 
@@ -70,7 +75,8 @@ func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 }
 
 // defaultCost returns how many values decoding def into typ builds each time. A null, or a plain scalar or string
-// field, is filled in place, sharing the bytes of a string, so it builds nothing. Decoded generically, strings share
+// field, is filled in place, sharing the bytes of a string, so it builds nothing, and a pointer to one only the value
+// it points to. Decoded generically, strings share
 // their bytes too. Any other target, such as a container or text unmarshaler, may copy them, so each byte counts.
 func defaultCost(def any, typ reflect2.Type) int {
 	switch {
@@ -78,6 +84,8 @@ func defaultCost(def any, typ reflect2.Type) int {
 		return defaultValues(def, true)
 	case def == nil, isPlainScalar(typ):
 		return 0
+	case typ.Kind() == reflect.Pointer && isPlainScalar(typ.(*reflect2.UnsafePtrType).Elem()):
+		return 1
 	default:
 		return defaultValues(def, false)
 	}

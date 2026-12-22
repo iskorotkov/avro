@@ -1,16 +1,19 @@
 package avro
 
 import (
+	"cmp"
 	"fmt"
 	"unsafe"
 )
 
-func createSkipDecoder(schema Schema) ValDecoder {
-	return createSkipDecoderWithCache(schema, make(map[Schema]ValDecoder))
-}
-
-func createSkipDecoderWithCache(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
-	switch schema.Type() {
+// createSkipDecoder returns a decoder that reads past a value of schema as it is on the wire, where schema resolution
+// may have left a primitive in the type of its writer and leaves out the fields it sets from defaults.
+func createSkipDecoder(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
+	typ := schema.Type()
+	if primitive, ok := schema.(*PrimitiveSchema); ok {
+		typ = cmp.Or(primitive.encodedType, typ)
+	}
+	switch typ {
 	case Null:
 		return &nullCodec{}
 
@@ -51,7 +54,7 @@ func createSkipDecoderWithCache(schema Schema, cache map[Schema]ValDecoder) ValD
 		if decoder, ok := cache[ref]; ok {
 			return decoder
 		}
-		return createSkipDecoderWithCache(ref, cache)
+		return createSkipDecoder(ref, cache)
 
 	case Enum:
 		return &enumSkipDecoder{enum: schema.(*EnumSchema)}
@@ -116,9 +119,9 @@ func (c *bytesSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 }
 
 func skipDecodersOfFields(rec *RecordSchema, cache map[Schema]ValDecoder) []ValDecoder {
-	decoders := make([]ValDecoder, len(rec.Fields()))
-	for i, field := range rec.Fields() {
-		decoders[i] = createSkipDecoderWithCache(field.Type(), cache)
+	decoders := make([]ValDecoder, 0, len(rec.Fields()))
+	for field := range wireFields(rec) {
+		decoders = append(decoders, createSkipDecoder(field.Type(), cache))
 	}
 	return decoders
 }
@@ -156,7 +159,7 @@ func (c *enumSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 
 func skipDecoderOfArray(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	arr := schema.(*ArraySchema)
-	decoder := chargeOnStart("decode array", arr.item().valuesWithoutInput, createSkipDecoderWithCache(arr.Items(), cache))
+	decoder := chargeOnStart("decode array", arr.item(), createSkipDecoder(arr.Items(), cache))
 
 	return &sliceSkipDecoder{
 		decoder: decoder,
@@ -196,7 +199,7 @@ func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 
 func skipDecoderOfMap(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	m := schema.(*MapSchema)
-	decoder := chargeOnStart("decode map", m.value().valuesWithoutInput, createSkipDecoderWithCache(m.Values(), cache))
+	decoder := chargeOnStart("decode map", m.value(), createSkipDecoder(m.Values(), cache))
 
 	return &mapSkipDecoder{
 		decoder: decoder,
@@ -240,7 +243,7 @@ func skipDecoderOfUnion(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 
 	decoders := make([]ValDecoder, len(union.Types()))
 	for i, typ := range union.Types() {
-		decoders[i] = createSkipDecoderWithCache(typ, cache)
+		decoders[i] = createSkipDecoder(typ, cache)
 	}
 
 	return &unionSkipDecoder{

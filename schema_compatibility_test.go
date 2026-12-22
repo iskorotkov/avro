@@ -1033,3 +1033,34 @@ func TestSchemaCompatibility_ResolveWithEnums(t *testing.T) {
 
 	assert.Equal(t, "D", got)
 }
+
+func TestSchemaCompatibility_ResolveFillsDefaultsAsTheFieldAllows(t *testing.T) {
+	defer ConfigTeardown()
+
+	parse := func(schema string) avro.Schema {
+		parsed, err := avro.ParseWithCache(schema, "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return parsed
+	}
+	writer := parse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"a","type":"boolean"}]}}`)
+	reader := parse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"a","type":"boolean"},
+		{"name":"null","type":["null","string"],"default":null},{"name":"text","type":["string","null"],"default":"unknown"}]}}`)
+	schema, err := avro.NewSchemaCompatibility().Resolve(reader, writer)
+	require.NoError(t, err)
+
+	// The plain string cannot hold the null, so it keeps its value. The texts take more bytes than the limit allows
+	// values, but share those of the default.
+	type row struct {
+		A    bool    `avro:"a"`
+		Null string  `avro:"null"`
+		Text *string `avro:"text"`
+	}
+	const rows = 200
+	data := append(append(avro.EncodeIntToBytes(rows), make([]byte, rows)...), 0x00)
+	var got []row
+	require.NoError(t, avro.Config{MaxValuesWithoutInput: 10}.Freeze().Unmarshal(schema, data, &got))
+
+	require.Len(t, got, rows)
+	text := "unknown"
+	assert.Equal(t, row{Text: &text}, got[rows-1])
+}

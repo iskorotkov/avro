@@ -75,7 +75,7 @@ func structDecoderFields(d *decoderContext, rec *RecordSchema, typ reflect2.Type
 	for _, field := range rec.Fields() {
 		if field.action == FieldIgnore {
 			fields = append(fields, &structFieldDecoder{
-				decoder: createSkipDecoderWithCache(field.Type(), d.skips),
+				decoder: createSkipDecoder(field.Type(), d.skips),
 			})
 			continue
 		}
@@ -101,7 +101,7 @@ func structDecoderFields(d *decoderContext, rec *RecordSchema, typ reflect2.Type
 			}
 
 			fields = append(fields, &structFieldDecoder{
-				decoder: createSkipDecoderWithCache(field.Type(), d.skips),
+				decoder: createSkipDecoder(field.Type(), d.skips),
 			})
 			continue
 		}
@@ -294,7 +294,7 @@ func recordMapDecoderFields(d *decoderContext, rec *RecordSchema, elemType refle
 		case FieldIgnore:
 			fields[i] = recordMapDecoderField{
 				name:    field.Name(),
-				decoder: createSkipDecoderWithCache(field.Type(), d.skips),
+				decoder: createSkipDecoder(field.Type(), d.skips),
 				skip:    true,
 			}
 			continue
@@ -340,7 +340,7 @@ func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if d.mapType.UnsafeIsNil(ptr) {
-		d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(len(d.fields)))
+		d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(preallocFields(len(d.fields), d.levels)))
 	}
 
 	for _, field := range d.fields {

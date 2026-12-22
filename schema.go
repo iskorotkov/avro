@@ -118,6 +118,8 @@ const (
 // SchemaCache is a cache of schemas.
 type SchemaCache struct {
 	cache sync.Map // map[string]Schema
+	// defaultValues counts the values of the field defaults parsed into the cache of a schema being parsed.
+	defaultValues int
 }
 
 // Add adds a schema to the cache with the given name.
@@ -942,6 +944,10 @@ func NewEnumSchema(name, namespace string, symbols []string, opts ...SchemaOptio
 			return nil, fmt.Errorf("avro: invalid symbol %q", sym)
 		}
 
+		if len(sym) > maxNameLength {
+			return nil, fmt.Errorf("avro: symbol is longer than %d bytes", maxNameLength)
+		}
+
 		if _, exists := symbolNames[sym]; exists {
 			return nil, fmt.Errorf("avro: duplicate symbol %q", sym)
 		}
@@ -1640,9 +1646,12 @@ func validateName(name string) error {
 	return nil
 }
 
-// maxDefaultValues is how many values a default may hold. A record default fills in missing fields from their own
+// maxDefaultValues is how many values the defaults of a parsed schema, or the default of one field, may hold. A record default fills in missing fields from their own
 // defaults, which can double the values at each level of nesting.
-const maxDefaultValues = 100_000
+const maxDefaultValues = 250_000
+
+// symbolsPerDefaultValue is how many symbols of an enum count as one value of a default that is looked up in them.
+const symbolsPerDefaultValue = 16
 
 // maxPaddedDefaultSize is the largest fixed type whose default may differ from it in length.
 const maxPaddedDefaultSize = 4096
@@ -1681,7 +1690,9 @@ func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
 			return def, false
 		}
 
-		return def, slices.Contains(schema.(*EnumSchema).symbols, v)
+		symbols := schema.(*EnumSchema).symbols
+		d.values += len(symbols) / symbolsPerDefaultValue
+		return def, slices.Contains(symbols, v)
 	case String:
 		if _, ok := def.(string); ok {
 			return def, true
@@ -1689,14 +1700,18 @@ func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
 	case Bytes, Fixed:
 		// Spec: Default values for bytes and fixed fields are JSON strings,
 		// where Unicode code points 0-255 are mapped to unsigned 8-bit byte values 0-255.
-		if d, ok := def.(string); ok {
-			if b, ok := isValidDefaultBytes(d); ok {
+		if str, ok := def.(string); ok {
+			if b, ok := isValidDefaultBytes(str); ok {
 				if schema.Type() == Fixed {
 					size := schema.(*FixedSchema).Size()
-					if len(b) != size && size > maxPaddedDefaultSize {
-						return nil, false
+					if len(b) != size {
+						if size > maxPaddedDefaultSize {
+							return nil, false
+						}
+						d.values += size / bytesPerEmptyItemValue
 					}
-					return byteSliceToArray(b, size), true
+					array, err := byteSliceToArray(b, size)
+					return array, err == nil
 				}
 				return b, true
 			}

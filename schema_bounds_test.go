@@ -15,6 +15,15 @@ func parseAlone(schema string) (avro.Schema, error) {
 	return avro.ParseWithCache(schema, "", &avro.SchemaCache{})
 }
 
+// numbered repeats format for the numbers below n, separated by commas.
+func numbered(n int, format string) string {
+	list := make([]string, n)
+	for i := range list {
+		list[i] = fmt.Sprintf(format, i)
+	}
+	return strings.Join(list, ",")
+}
+
 func TestParse_LimitsWhatDefaultsHold(t *testing.T) {
 	// Each level holds the one below twice, and every record is filled in from the defaults of its fields.
 	doubled := func(levels int) string {
@@ -24,6 +33,14 @@ func TestParse_LimitsWhatDefaultsHold(t *testing.T) {
 			fields = append(fields, fmt.Sprintf(`{"name":"f%d","type":{"type":"record","name":"L%[1]d","fields":[{"name":"a","type":%s,"default":{}},{"name":"b","type":%[2]s,"default":{}}]}}`, i, below))
 		}
 		return strings.Join(fields, ",")
+	}
+	wide := func(width, uses int) string {
+		inner := numbered(width, `{"name":"v%d","type":"int","default":1}`)
+		return `{"name":"f","type":{"type":"record","name":"W","fields":[` + inner + `]}},` + numbered(uses, `{"name":"f%d","type":"W","default":{}}`)
+	}
+	symbols := func(n, items int) string {
+		def := strings.TrimSuffix(strings.Repeat(`"s0",`, items), ",")
+		return `{"name":"f","type":{"type":"array","items":{"type":"enum","name":"E","symbols":[` + numbered(n, `"s%d"`) + `]}},"default":[` + def + `]}`
 	}
 	fixed := func(size int, def string) string {
 		return fmt.Sprintf(`{"name":"f","type":{"type":"fixed","name":"F","size":%d},"default":"%s"}`, size, def)
@@ -37,7 +54,11 @@ func TestParse_LimitsWhatDefaultsHold(t *testing.T) {
 		{name: "record that holds itself", field: `{"name":"f","type":"R","default":{}}`, wantErr: "invalid default"},
 		{name: "array of the record it belongs to", field: `{"name":"f","type":{"type":"array","items":"R"},"default":[{}]}`, wantErr: "invalid default"},
 		{name: "records doubled a few times", field: doubled(8)},
-		{name: "records doubled many times", field: doubled(40), wantErr: "more than 100000 values"},
+		{name: "records doubled many times", field: doubled(40), wantErr: "more than 250000 values"},
+		{name: "wide record filled in by many fields", field: wide(1000, 1000), wantErr: "more than 250000 values"},
+		{name: "wide record filled in by a few fields", field: wide(100, 100)},
+		{name: "many items looked up in many symbols", field: symbols(16_000, 500), wantErr: "more than 250000 values"},
+		{name: "a few items looked up in many symbols", field: symbols(1000, 50)},
 		{name: "short default of a small fixed", field: fixed(4096, "a")},
 		{name: "short default of a large fixed", field: fixed(4097, "a"), wantErr: "invalid default"},
 		{name: "whole default of a large fixed", field: fixed(4097, strings.Repeat("a", 4097))},
@@ -66,6 +87,14 @@ func TestNewField_LeavesDefaultUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []any{map[string]any{}}, items)
 	assert.Equal(t, []any{map[string]any{"a": 1}}, field.Default())
+}
+
+func TestNewEnumSchema_LimitsSymbolLength(t *testing.T) {
+	_, err := avro.NewEnumSchema("E", "", []string{strings.Repeat("s", 1024)})
+	require.NoError(t, err)
+
+	_, err = avro.NewEnumSchema("E", "", []string{strings.Repeat("s", 1025)})
+	assert.ErrorContains(t, err, "symbol is longer than 1024 bytes")
 }
 
 func TestParse_LimitsNameLength(t *testing.T) {

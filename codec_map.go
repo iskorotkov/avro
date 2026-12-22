@@ -43,7 +43,7 @@ func createEncoderOfMap(e *encoderContext, schema *MapSchema, typ reflect2.Type)
 
 func decoderOfMap(d *decoderContext, m *MapSchema, typ reflect2.Type) ValDecoder {
 	mapType := typ.(*reflect2.UnsafeMapType)
-	decoder := chargeOnStart("decode map", m.value().valuesWithoutInput, decoderOfType(d, m.Values(), mapType.Elem()))
+	decoder := chargeOnStart("decode map", m.value(), decoderOfType(d, m.Values(), mapType.Elem()))
 
 	return &mapDecoder{
 		mapType:  mapType,
@@ -109,7 +109,7 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 func decoderOfMapUnmarshaler(d *decoderContext, m *MapSchema, typ reflect2.Type) ValDecoder {
 	mapType := typ.(*reflect2.UnsafeMapType)
-	decoder := chargeOnStart("decode map", m.value().valuesWithoutInput, decoderOfType(d, m.Values(), mapType.Elem()))
+	decoder := chargeOnStart("decode map", m.value(), decoderOfType(d, m.Values(), mapType.Elem()))
 
 	return &mapDecoderUnmarshaler{
 		mapType:  mapType,

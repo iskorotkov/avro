@@ -3,6 +3,7 @@ package avro_test
 import (
 	"bytes"
 	"io"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -616,6 +617,56 @@ func TestDecoder_SkipFixed(t *testing.T) {
 // dagSecond skips field a of every avro.DAGSchema level and decodes field b after it.
 type dagSecond struct {
 	B *dagSecond `avro:"b"`
+}
+
+// TestDecoder_SkipsWhatTheWriterWrote skips a field that schema resolution changed, which is on the wire as its writer
+// wrote it.
+func TestDecoder_SkipsWhatTheWriterWrote(t *testing.T) {
+	defer ConfigTeardown()
+
+	parse := func(field string) avro.Schema {
+		schema, err := avro.ParseWithCache(recordOfFields(field+`,{"name":"last","type":"string"}`), "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return schema
+	}
+	tests := []struct {
+		name           string
+		writer, reader string
+		data           []byte
+	}{
+		{
+			name:   "field added with a default",
+			writer: `{"name":"f","type":{"type":"record","name":"F","fields":[{"name":"a","type":"string"}]}}`,
+			reader: `{"name":"f","type":{"type":"record","name":"F","fields":[{"name":"a","type":"string"},{"name":"b","type":"string","default":"b"}]}}`,
+			data:   []byte{0x02, 'a'},
+		},
+		{
+			name:   "promoted number",
+			writer: `{"name":"f","type":"int"}`,
+			reader: `{"name":"f","type":"double"}`,
+			data:   []byte{0x0E},
+		},
+		{
+			name:   "promoted items",
+			writer: `{"name":"f","type":{"type":"array","items":"int"}}`,
+			reader: `{"name":"f","type":{"type":"array","items":"float"}}`,
+			data:   []byte{0x04, 0x02, 0x04, 0x00},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema, err := avro.NewSchemaCompatibility().Resolve(parse(test.reader), parse(test.writer))
+			require.NoError(t, err)
+
+			var got struct {
+				Last string `avro:"last"`
+			}
+			require.NoError(t, avro.Unmarshal(schema, slices.Concat([]byte{0x02}, test.data, []byte{0x04, 'o', 'k'}), &got))
+
+			assert.Equal(t, "ok", got.Last)
+		})
+	}
 }
 
 func TestDecoder_SkipTruncatedDAGStopsAtFirstError(t *testing.T) {

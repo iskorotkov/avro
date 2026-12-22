@@ -189,9 +189,12 @@ func (d *Decoder) Schema() avro.Schema {
 
 // HasNext determines if there is another value to read.
 func (d *Decoder) HasNext() bool {
+	if d.reader.Error != nil {
+		return false
+	}
+
 	if d.count <= 0 {
-		count := d.readBlock()
-		d.count = count
+		d.count = d.readBlock()
 	}
 
 	if d.reader.Error != nil {
@@ -475,7 +478,7 @@ func newEncoder(schema avro.Schema, w io.Writer, cfg encoderConfig) (*Encoder, e
 
 		if info.Size() > 0 {
 			reader := avro.NewReader(file, 0, avro.WithReaderConfig(cfg.EncodingConfig))
-			h, err := readHeader(reader, cfg.SchemaCache, cfg.CodecOptions)
+			h, err := readHeader(reader, &avro.SchemaCache{}, cfg.CodecOptions)
 			if err != nil {
 				return nil, err
 			}

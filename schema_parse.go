@@ -336,6 +336,11 @@ func parseField(namespace string, m map[string]any, seen seenCache, cache *Schem
 		return nil, err
 	}
 
+	cache.defaultValues += field.defValues
+	if cache.defaultValues > maxDefaultValues {
+		return nil, fmt.Errorf("avro: defaults hold more than %d values", maxDefaultValues)
+	}
+
 	return field, nil
 }
 

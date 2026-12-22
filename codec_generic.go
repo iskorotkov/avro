@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"reflect"
 	"time"
+	"unsafe"
 
 	"github.com/modern-go/reflect2"
 )
@@ -20,7 +21,9 @@ func genericDecode(typ reflect2.Type, dec ValDecoder, r *Reader) any {
 			if r.Error != nil {
 				return nil
 			}
-			return byteSliceToArray(b, size)
+			array := typ.UnsafeNew()
+			copy(unsafe.Slice((*byte)(array), size), b)
+			return typ.UnsafeIndirect(array)
 		case size > rem:
 			r.reportTruncated("read fixed", "fixed size exceeds remaining input")
 			return nil
@@ -133,7 +136,11 @@ func genericReceiver(schema Schema) (reflect2.Type, error) {
 				return reflect2.TypeOf(v), nil
 			}
 		}
-		return reflect2.Type2(reflect.ArrayOf(fixed.Size(), byteType)), nil
+		typ, err := byteArrayType(fixed.Size())
+		if err != nil {
+			return nil, err
+		}
+		return reflect2.Type2(typ), nil
 	default:
 		// This should not be possible.
 		return nil, errors.New("dynamic receiver not found for schema " + schemaName)

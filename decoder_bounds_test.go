@@ -74,17 +74,20 @@ func TestEncoderDecoder_MaxDepthCountsContainersBetweenRecords(t *testing.T) {
 func TestDecoder_BuildsEachDecoderOnce(t *testing.T) {
 	defer ConfigTeardown()
 
-	fields := func(n int, typ string) string {
-		list := make([]string, n)
-		for i := range list {
-			list[i] = fmt.Sprintf(`{"name":"f%d","type":%s}`, i, typ)
-		}
-		return strings.Join(list, ",")
+	type node struct {
+		Kids   []node `avro:"k"`
+		Parent *node  `avro:"p"`
 	}
+	fields := func(n int, typ string) string { return numbered(n, `{"name":"f%d","type":`+typ+`}`) }
 	wide := `{"type":"record","name":"Wide","fields":[` + fields(200, `"int"`) + `]}`
 	nested := `"int"`
 	for i := range 300 {
 		nested = fmt.Sprintf(`{"type":"record","name":"R%d","fields":[{"name":"a","type":%s}]}`, i, nested)
+	}
+
+	kids := `{"type":"record","name":"K0","fields":[]}`
+	for i := 1; i <= 300; i++ {
+		kids = fmt.Sprintf(`{"type":"record","name":"K%d","fields":[{"name":"k","type":{"type":"array","items":%s}},{"name":"p","type":"K%d"}]}`, i, kids, i-1)
 	}
 
 	tests := []struct {
@@ -94,6 +97,13 @@ func TestDecoder_BuildsEachDecoderOnce(t *testing.T) {
 		v      any
 		max    uint64
 	}{
+		{
+			name:   "records nested in one another held by value and by pointer",
+			schema: kids,
+			data:   make([]byte, 300),
+			v:      new(node),
+			max:    3 << 20,
+		},
 		{
 			name:   "union branch chosen by many items",
 			schema: `{"type":"array","items":["null",{"type":"record","name":"R","fields":[{"name":"n","type":{"type":"array","items":` + wide + `}}]}]}`,
@@ -180,6 +190,54 @@ func TestDecoder_ValuesOfNoBytesEnd(t *testing.T) {
 	}
 }
 
+func TestDecoder_WideRecordsAllocateAsTheyAreRead(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Each record holds the next in the first of its many fields, so all are open before any other field is read.
+	schema := avro.MustParse(`{"type":"record","name":"N","fields":[{"name":"next","type":["null","N"]},` + numbered(1000, `{"name":"f%d","type":"int"}`) + `]}`)
+	data := bytes.Repeat([]byte{0x02}, 2000)
+
+	for _, o := range []struct {
+		way    string
+		decode func() error
+	}{
+		{way: "generic", decode: func() error { return avro.Unmarshal(schema, data, new(any)) }},
+		{way: "ReadNext", decode: func() error {
+			r := avro.NewReader(nil, 0).Reset(data)
+			r.ReadNext(schema)
+			return r.Error
+		}},
+	} {
+		t.Run(o.way, func(t *testing.T) {
+			allocated := allocatedBytes(func() { require.Error(t, o.decode()) })
+			assert.Less(t, allocated, uint64(10<<20))
+		})
+	}
+}
+
+func TestDecoder_RepeatedEmptyItemsAddUpOverValues(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Each value holds 40 nulls, which count 640 times, in 3 bytes, which allow 12 of them.
+	schema := avro.MustParse(`{"type":"array","items":"null"}`)
+	api := avro.Config{MaxValuesWithoutInput: 1000}.Freeze()
+	dec := api.NewDecoder(schema, bytes.NewReader(bytes.Repeat([]byte{0x50, 0x00}, 10)))
+
+	require.NoError(t, dec.Decode(new(any)))
+	assert.ErrorIs(t, dec.Decode(new(any)), avro.ErrMaxValuesWithoutInput)
+}
+
+func TestDecoder_NullColumnsDoNotAddUpOverValues(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(recordOfFields(numbered(50, `{"name":"n%d","type":"null"}`)))
+	dec := avro.Config{MaxValuesWithoutInput: 100}.Freeze().NewDecoder(schema, bytes.NewReader(make([]byte, 100)))
+
+	for range 100 {
+		require.NoError(t, dec.Decode(new(any)))
+	}
+}
+
 func TestReader_ResetStartsFreshBudget(t *testing.T) {
 	defer ConfigTeardown()
 
@@ -228,6 +286,80 @@ func TestDecoder_NullLeavesReusedSliceEmpty(t *testing.T) {
 
 	assert.Nil(t, got)
 	assert.Zero(t, len(got))
+}
+
+func TestDecoder_EmptyValueReplacesReusedValue(t *testing.T) {
+	defer ConfigTeardown()
+
+	tests := []struct {
+		name   string
+		schema string
+		data   []byte
+		reused any
+		want   any
+	}{
+		{
+			name:   "array of scalars",
+			schema: `{"type":"array","items":"int"}`,
+			data:   []byte{0x00},
+			reused: &[]int{1, 2},
+			want:   &[]int{},
+		},
+		{
+			name:   "array of maps",
+			schema: `{"type":"array","items":{"type":"map","values":"int"}}`,
+			data:   []byte{0x00},
+			reused: &[]map[string]int{{"a": 1}},
+			want:   &[]map[string]int{},
+		},
+		{
+			name:   "null in a union held as a map",
+			schema: `["null","int","string"]`,
+			data:   []byte{0x00},
+			reused: &map[string]any{"int": 1},
+			want:   new(map[string]any),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.NoError(t, avro.Unmarshal(avro.MustParse(test.schema), test.data, test.reused))
+			assert.Equal(t, test.want, test.reused)
+		})
+	}
+}
+
+func TestReader_ReadBytesHasNoSpareCapacity(t *testing.T) {
+	defer ConfigTeardown()
+
+	r := avro.NewReader(nil, 0).Reset([]byte{0x04, 'a', 'b', 0x04, 'c', 'd'})
+	first := r.ReadBytes()
+	second := r.ReadBytes()
+
+	_ = append(first, 'x', 'y')
+
+	require.NoError(t, r.Error)
+	assert.Equal(t, "cd", string(second))
+}
+
+func TestDecoder_UnionOfRegisteredPointers(t *testing.T) {
+	defer ConfigTeardown()
+
+	type small struct {
+		A int32 `avro:"a"`
+	}
+	avro.Register("small", &small{})
+	schema := avro.MustParse(`{"type":"array","items":["null",{"type":"record","name":"small","fields":[{"name":"a","type":"int"}]}]}`)
+	const items = 1000
+	data := append(append(avro.EncodeIntToBytes(items), bytes.Repeat([]byte{0x02, 0x0E}, items)...), 0x00)
+
+	var got []any
+	require.NoError(t, avro.Unmarshal(schema, data, &got))
+
+	require.Len(t, got, items)
+	for _, item := range got {
+		require.Equal(t, &small{A: 7}, item)
+	}
 }
 
 func TestDecoder_UnionIntoPlainStructIsUnsupported(t *testing.T) {

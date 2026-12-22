@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -136,7 +138,7 @@ func (r *Reader) readNext(schema Schema) any {
 		arr := []any{}
 		item := a.item()
 		r.readArrayCB(func(n int) bool { return r.allowArrayBlock(n, item) }, func(r *Reader) bool {
-			if !r.startItem("decode array", item.valuesWithoutInput) {
+			if !r.startBlockItem("decode array", item) {
 				return false
 			}
 			arr = append(arr, r.readNext(items))
@@ -148,7 +150,7 @@ func (r *Reader) readNext(schema Schema) any {
 		obj := map[string]any{}
 		value := m.value()
 		r.readMapCB(func(n int) bool { return r.allowMapBlock(n, value) }, func(r *Reader, field string) bool {
-			if !r.startItem("decode map", value.valuesWithoutInput) {
+			if !r.startBlockItem("decode map", value) {
 				return false
 			}
 			obj[field] = r.readNext(m.Values())
@@ -182,7 +184,12 @@ func (r *Reader) readNext(schema Schema) any {
 			dec := ls.(*DecimalLogicalSchema)
 			return ratFromBytes(obj, dec.Scale())
 		}
-		return byteSliceToArray(obj, size)
+		array, err := byteSliceToArray(obj, size)
+		if err != nil {
+			r.reportErr("read fixed", err)
+			return nil
+		}
+		return array
 	default:
 		r.ReportError("Read", fmt.Sprintf("unexpected schema type: %v", schema.Type()))
 		return nil
@@ -250,10 +257,45 @@ func endBlocks(r *Reader, started bool) {
 
 var byteType = reflect.TypeFor[byte]()
 
-func byteSliceToArray(b []byte, size int) any {
-	vArr := reflect.New(reflect.ArrayOf(size, byteType)).Elem()
-	reflect.Copy(vArr, reflect.ValueOf(b))
-	return vArr.Interface()
+const (
+	// smallByteArray is the longest byte array whose type is made without counting it.
+	smallByteArray = 1024
+
+	// maxByteArrayTypes is how many types of longer byte arrays the process makes. Go never frees a type, so the fixed
+	// sizes that container files bring with their schemas must not add up without end.
+	maxByteArrayTypes = 4096
+)
+
+var (
+	byteArrayTypes     sync.Map // map[int]reflect.Type
+	byteArrayTypeCount atomic.Int64
+)
+
+// byteArrayType returns the type of a byte array of the given size.
+func byteArrayType(size int) (reflect.Type, error) {
+	if size <= smallByteArray {
+		return reflect.ArrayOf(size, byteType), nil
+	}
+	if typ, ok := byteArrayTypes.Load(size); ok {
+		return typ.(reflect.Type), nil
+	}
+	if byteArrayTypeCount.Add(1) > maxByteArrayTypes {
+		byteArrayTypeCount.Add(-1)
+		return nil, fmt.Errorf("avro: more than %d different sizes of fixed", maxByteArrayTypes)
+	}
+	typ := reflect.ArrayOf(size, byteType)
+	byteArrayTypes.Store(size, typ)
+	return typ, nil
+}
+
+func byteSliceToArray(b []byte, size int) (any, error) {
+	typ, err := byteArrayType(size)
+	if err != nil {
+		return nil, err
+	}
+	array := reflect.New(typ).Elem()
+	reflect.Copy(array, reflect.ValueOf(b))
+	return array.Interface(), nil
 }
 
 // readRecord reads rec, counting it toward `Config.MaxDepth` when it can contain itself, as typed decoding does.
@@ -264,7 +306,7 @@ func (r *Reader) readRecord(rec *RecordSchema) map[string]any {
 		}
 		defer r.leaveNested(levels)
 	}
-	obj := make(map[string]any, len(rec.Fields()))
+	obj := make(map[string]any, preallocFields(len(rec.Fields()), levelsOf(rec)))
 	for _, field := range rec.Fields() {
 		obj[field.Name()] = r.readNext(field.Type())
 		if r.Error != nil {
