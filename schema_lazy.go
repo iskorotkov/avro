@@ -36,7 +36,6 @@ type itemShape struct {
 	// minWireSize is a lower bound on the input bytes one item takes, without the key of a map entry.
 	minWireSize int
 	// valuesWithoutInput is the number of values one item builds that take no bytes, such as nulls and empty records.
-	// It is zero when the bytes of the item always allow for them.
 	valuesWithoutInput int
 	// memory is how many bytes of memory the Go value that holds one item takes, zero when that does not depend on it.
 	memory int
@@ -44,19 +43,7 @@ type itemShape struct {
 
 // shapeOf returns the shape of a value of schema.
 func shapeOf(schema Schema) itemShape {
-	size := minWireSize(schema)
-	return itemShape{minWireSize: size, valuesWithoutInput: chargedValues(schema, 0)}
-}
-
-// chargedValues returns what to charge for the values without input that an item of schema builds after a prefix of the
-// given size: nothing when its own bytes allow for all of them.
-func chargedValues(schema Schema, prefix int) int {
-	values := valuesWithoutInputOf(schema)
-	own := ownWireSize(schema, func(rec *RecordSchema) int { return factsOf(rec).ownSize })
-	if values/valuesPerInputByte < saturatingAdd(prefix, own) {
-		return 0
-	}
-	return values
+	return itemShape{minWireSize: minWireSize(schema), valuesWithoutInput: valuesWithoutInputOf(schema)}
 }
 
 // item returns the shape of one item of s.
@@ -80,7 +67,7 @@ func (s *UnionSchema) branchValuesWithoutInput() []int {
 	return s.branchValues.get(func() []int {
 		values := make([]int, len(s.types))
 		for i, t := range s.types {
-			values[i] = chargedValues(t, 1)
+			values[i] = valuesWithoutInputOf(t)
 		}
 		return values
 	})

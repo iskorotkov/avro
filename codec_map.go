@@ -172,12 +172,7 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 				keyObj = valueAt(d.keyType, keyPtr)
 			}
 			unmarshaler := keyObj.(encoding.TextUnmarshaler)
-			key := r.ReadBytes()
-			if r.Error != nil || !r.chargeMemory(len(key)) {
-				return
-			}
-			if err := unmarshaler.UnmarshalText(key); err != nil {
-				r.ReportError("mapDecoderUnmarshaler", err.Error())
+			if !r.unmarshalText("mapDecoderUnmarshaler", unmarshaler, r.ReadBytes()) {
 				return
 			}
 

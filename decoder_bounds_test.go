@@ -620,6 +620,7 @@ func TestDecoder_LargeItemsGetLittleToSpare(t *testing.T) {
 func TestDecoder_LimitsExponentOfTextIntoRat(t *testing.T) {
 	defer ConfigTeardown()
 
+	type money struct{ big.Rat }
 	schema := avro.MustParse(`"string"`)
 	tests := []struct {
 		text    string
@@ -634,6 +635,7 @@ func TestDecoder_LimitsExponentOfTextIntoRat(t *testing.T) {
 		{text: "1p9999999", wantErr: true},
 		{text: "0x1p9_999_999", wantErr: true},
 		{text: "1e99999999999999999999", wantErr: true},
+		{text: "0." + strings.Repeat("1", 10_000), wantErr: true},
 	}
 
 	for _, test := range tests {
@@ -641,18 +643,31 @@ func TestDecoder_LimitsExponentOfTextIntoRat(t *testing.T) {
 			data, err := avro.Marshal(schema, test.text)
 			require.NoError(t, err)
 
-			got, held := new(big.Rat), big.Rat{}
-			gotErr, heldErr := avro.Unmarshal(schema, data, got), avro.Unmarshal(schema, data, &held)
+			held, pointed, embedded, keys := big.Rat{}, new(big.Rat), money{}, map[*big.Rat]any{}
+			key := append(append([]byte{0x02}, data...), 0x00)
+			errs := []error{
+				avro.Unmarshal(schema, data, &held),
+				avro.Unmarshal(schema, data, &pointed),
+				avro.Unmarshal(schema, data, &embedded),
+				avro.Unmarshal(avro.MustParse(`{"type":"map","values":"null"}`), key, &keys),
+			}
 
+			for _, err := range errs {
+				if test.wantErr {
+					assert.ErrorContains(t, err, "too long or its exponent too large")
+					continue
+				}
+				require.NoError(t, err)
+			}
 			if test.wantErr {
-				assert.ErrorContains(t, gotErr, "exponent of a number is too large")
-				assert.ErrorContains(t, heldErr, "exponent of a number is too large")
 				return
 			}
-			require.NoError(t, gotErr)
-			require.NoError(t, heldErr)
-			assert.Zero(t, test.want.Cmp(got))
 			assert.Zero(t, test.want.Cmp(&held))
+			assert.Zero(t, test.want.Cmp(pointed))
+			assert.Zero(t, test.want.Cmp(&embedded.Rat))
+			for got := range keys {
+				assert.Zero(t, test.want.Cmp(got))
+			}
 		})
 	}
 }
@@ -696,16 +711,44 @@ func TestDecoder_TextIntoNilInterfaceIsUnsupported(t *testing.T) {
 func TestDecoder_BytesAllowForValuesOnce(t *testing.T) {
 	defer ConfigTeardown()
 
-	// Each union chooses a record of 1000 nulls and the next union, and only the innermost holds bytes.
-	schema := `{"type":"fixed","name":"F","size":1000}`
-	for i := range 50 {
-		schema = fmt.Sprintf(`[{"type":"record","name":"R%d","fields":[%s,{"name":"next","type":%s}]}]`, i, numbered(1000, `{"name":"n%d","type":"null"}`), schema)
+	// The first record holds 2^20 empty ones and needs more bytes than there are, the second holds itself and as many
+	// bytes as each of its levels needs.
+	empties := func(levels int) string {
+		schema := `{"type":"record","name":"E0","fields":[]}`
+		for i := 1; i <= levels; i++ {
+			schema = fmt.Sprintf(`{"type":"record","name":"E%d","fields":[{"name":"a","type":%s},{"name":"b","type":"E%d"}]}`, i, schema, i-1)
+		}
+		return schema
 	}
-	api := avro.Config{MaxValuesWithoutInput: 10_000}.Freeze()
+	tail := func(size int) string {
+		return fmt.Sprintf(`{"name":"tail","type":{"type":"fixed","name":"F","size":%d}}`, size)
+	}
+	nested := func(next string) string {
+		return `{"type":"record","name":"R","fields":[{"name":"e","type":` + empties(10) + `},{"name":"next","type":` + next + `},` + tail(1000) + `]}`
+	}
+	tests := []struct {
+		name   string
+		schema string
+		data   []byte
+	}{
+		{
+			name:   "bytes that never come",
+			schema: recordOfFields(`{"name":"u","type":["null",{"type":"record","name":"B","fields":[{"name":"e","type":` + empties(20) + `},` + tail(1<<30) + `]}]}`),
+			data:   []byte{0x02, 0x02},
+		},
+		{name: "bytes of nested unions", schema: nested(`["null","R"]`), data: append(bytes.Repeat([]byte{0x02}, 100), make([]byte, 1000)...)},
+		{name: "bytes of nested arrays", schema: nested(`{"type":"array","items":"R"}`), data: append(bytes.Repeat([]byte{0x02}, 100), make([]byte, 1000)...)},
+		{name: "bytes of nested maps", schema: nested(`{"type":"map","values":"R"}`), data: append(bytes.Repeat([]byte{0x02, 0x00}, 100), make([]byte, 1000)...)},
+	}
 
-	err := api.Unmarshal(avro.MustParse(schema), make([]byte, 1050), new(any))
-
-	assert.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := avro.MustParse(test.schema)
+			for _, o := range decodeAllWays(avro.Config{MaxValuesWithoutInput: 10_000}.Freeze(), schema, newAny, test.data) {
+				assert.ErrorIs(t, o.err, avro.ErrMaxValuesWithoutInput, o.way)
+			}
+		})
+	}
 }
 
 func TestDecoder_DecimalHeldByValue(t *testing.T) {

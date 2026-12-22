@@ -36,19 +36,6 @@ func wireSize(schema Schema, sizeOf func(*RecordSchema) int) int {
 	}
 }
 
-// ownWireSize returns the part of the wire size of schema that allows for values without input it builds itself. The
-// bytes of a union allow for those of the branch it chooses, which are charged apart, so they cannot allow for these too.
-func ownWireSize(schema Schema, sizeOf func(*RecordSchema) int) int {
-	switch s := schema.(type) {
-	case *RefSchema:
-		return ownWireSize(s.Schema(), sizeOf)
-	case *UnionSchema:
-		return 0
-	default:
-		return wireSize(schema, sizeOf)
-	}
-}
-
 // wireSizeOfFields returns a lower bound on the wire size of rec from its fields, taking the bound of each record from sizeOf.
 func wireSizeOfFields(rec *RecordSchema, sizeOf func(*RecordSchema) int) int {
 	total := 0

@@ -87,6 +87,8 @@ type readerLimits struct {
 	repeated int
 	// memory counts those of them that stand for memory.
 	memory int
+	// memoryRest is how many bytes of memory do not count as a value yet.
+	memoryRest int
 	// owed is the least input the items still to be decoded in the open blocks take. It is tracked only when the input
 	// length is known, so nested blocks cannot each claim the same bytes.
 	owed int
@@ -228,13 +230,16 @@ func (r *Reader) newValue(typ reflect2.Type) unsafe.Pointer {
 // chargeMemory counts size bytes of memory that decoding takes toward the values without input, wherever they are
 // allocated, so that input of few bytes cannot fill large Go types without end.
 func (r *Reader) chargeMemory(size int) bool {
-	if size < bytesPerMemoryValue {
+	size = saturatingAdd(size, r.limits.memoryRest)
+	r.limits.memoryRest = size % bytesPerMemoryValue
+	values := size / bytesPerMemoryValue
+	if values == 0 {
 		return true
 	}
-	if !r.chargeValues("allocate value", size/bytesPerMemoryValue) {
+	if !r.chargeValues("allocate value", values) {
 		return false
 	}
-	r.limits.memory += size / bytesPerMemoryValue
+	r.limits.memory += values
 	return true
 }
 
@@ -293,7 +298,7 @@ func (r *Reader) shareLimits(rr *Reader, fn func()) {
 	rr.limits.owed = 0
 	rr.limits.start = rr.offset() - (r.offset() - r.limits.start + r.limits.owed)
 	defer func() {
-		saved.withoutInput, saved.memory = rr.limits.withoutInput, rr.limits.memory
+		saved.withoutInput, saved.memory, saved.memoryRest = rr.limits.withoutInput, rr.limits.memory, rr.limits.memoryRest
 		saved.sliceElem, saved.mapElem = rr.limits.sliceElem, rr.limits.mapElem
 		r.limits = saved
 		rr.limits = readerLimits{}

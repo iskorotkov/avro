@@ -98,9 +98,7 @@ func (c *enumTextMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 		obj = valueAt(c.typ, ptr)
 	}
 	unmarshaler := obj.(encoding.TextUnmarshaler)
-	if err := unmarshaler.UnmarshalText([]byte(symbol)); err != nil {
-		r.ReportError("decode enum text unmarshaler", err.Error())
-	}
+	r.unmarshalText("decode enum text unmarshaler", unmarshaler, []byte(symbol))
 }
 
 func (c *enumTextMarshalerCodec) Encode(ptr unsafe.Pointer, w *Writer) {

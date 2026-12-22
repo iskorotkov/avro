@@ -64,25 +64,39 @@ func (c textMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 		obj = valueAt(c.typ, ptr)
 	}
 	unmarshaler := obj.(encoding.TextUnmarshaler)
-	b := r.ReadBytes()
-	if r.Error != nil || !r.chargeMemory(len(b)) {
-		return
-	}
-	if _, isRat := unmarshaler.(*big.Rat); isRat && hasLargeExponent(string(b)) {
-		r.ReportError("decode text", "exponent of a number is too large")
-		return
-	}
-	err := unmarshaler.UnmarshalText(b)
-	if err != nil {
-		r.ReportError("textMarshalerCodec", err.Error())
-	}
+	r.unmarshalText("textMarshalerCodec", unmarshaler, r.ReadBytes())
 }
 
-// maxRatExponent is the largest exponent of a text that decodes into a big.Rat, which holds all digits it stands for.
-const maxRatExponent = 1000
+// unmarshalText gives text to an unmarshaler and reports whether it accepted it.
+func (r *Reader) unmarshalText(op string, unmarshaler encoding.TextUnmarshaler, text []byte) bool {
+	if r.Error != nil || !r.chargeMemory(len(text)) {
+		return false
+	}
+	// A type that embeds a big.Rat has its methods too.
+	if _, isRat := unmarshaler.(interface{ SetFrac64(a, b int64) *big.Rat }); isRat && isCostlyRat(string(text)) {
+		r.ReportError(op, "number is too long or its exponent too large")
+		return false
+	}
+	if err := unmarshaler.UnmarshalText(text); err != nil {
+		r.ReportError(op, err.Error())
+		return false
+	}
+	return true
+}
 
-// hasLargeExponent reports whether the number in text has an exponent beyond maxRatExponent.
-func hasLargeExponent(text string) bool {
+const (
+	// maxRatExponent is the largest exponent of a text that decodes into a big.Rat, which holds all digits it stands for.
+	maxRatExponent = 1000
+
+	// maxRatLength is the longest such text, since reading one takes time that grows with the square of its length.
+	maxRatLength = 10_000
+)
+
+// isCostlyRat reports whether the number in text is longer or has a larger exponent than a big.Rat may be read from.
+func isCostlyRat(text string) bool {
+	if len(text) > maxRatLength {
+		return true
+	}
 	marks := "eEpP"
 	if digits := strings.TrimLeft(text, "+-"); strings.HasPrefix(digits, "0x") || strings.HasPrefix(digits, "0X") {
 		marks = "pP"
