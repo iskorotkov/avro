@@ -1878,6 +1878,7 @@ func TestNewEncoder_DefaultsOfAppendedFile(t *testing.T) {
 		{name: "large defaults of the file", marshaler: ocf.FullSchemaMarshaler, size: 5000, own: `"long"`, wantErr: true},
 		{name: "large defaults of the program", marshaler: ocf.FullSchemaMarshaler, size: 5000, own: schema(5000)},
 		{name: "defaults the file lacks", marshaler: ocf.DefaultSchemaMarshaler, size: 100, own: schema(100)},
+		{name: "defaults the program lacks", marshaler: ocf.FullSchemaMarshaler, size: 100, own: `{"type":"record","name":"R","fields":[{"name":"a","type":"long"},{"name":"b","type":{"type":"array","items":"string"}}]}`},
 	}
 
 	for _, test := range tests {
@@ -1916,6 +1917,20 @@ func TestNewEncoder_DefaultsOfAppendedFile(t *testing.T) {
 			assert.NoError(t, dec.Error())
 		})
 	}
+}
+
+func TestNewEncoderWithSchema_AppendsWithoutSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file.avro")
+	require.NoError(t, os.WriteFile(path, fileOf(t, `"boolean"`, 1, ocf.Null, []byte{0x01}).Bytes(), 0o600))
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+
+	enc, err := ocf.NewEncoderWithSchema(nil, file)
+
+	require.NoError(t, err)
+	require.NoError(t, enc.Encode(true))
+	require.NoError(t, enc.Close())
 }
 
 func TestNewEncoder_RefusesFileCutInsideBlock(t *testing.T) {

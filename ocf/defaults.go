@@ -14,45 +14,69 @@ import (
 const maxAppendedDefaults = 4 << 10
 
 // appendedSchema returns the schema to append values to an existing file with. It is that of the program when both write
-// the same bytes, since a file may lack the defaults of its fields, and otherwise that of the file.
+// the same bytes and it knows every default the file has, since a file often lacks the defaults of its fields, and
+// otherwise that of the file.
 func appendedSchema(file, own avro.Schema) (avro.Schema, error) {
-	if file.Fingerprint() == own.Fingerprint() {
+	defaults := defaultsOf(file)
+	if own != nil && file.Fingerprint() == own.Fingerprint() && containsKeys(defaultsOf(own), defaults) {
 		return own, nil
 	}
-	if size := defaultsSize(file, map[avro.Schema]struct{}{}); size > maxAppendedDefaults {
+
+	size := 0
+	for _, def := range defaults {
+		size += valueSize(def)
+	}
+	if size > maxAppendedDefaults {
 		return nil, fmt.Errorf("cannot append: field defaults in the schema of the file take %d bytes, more than %d", size, maxAppendedDefaults)
 	}
 	return file, nil
 }
 
-// defaultsSize returns how many bytes the field defaults of a schema take at most when each is written once.
-func defaultsSize(schema avro.Schema, seen map[avro.Schema]struct{}) int {
+func containsKeys(m, keys map[fieldKey]any) bool {
+	for key := range keys {
+		if _, ok := m[key]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+type fieldKey struct {
+	record, field string
+}
+
+// defaultsOf returns the field defaults of all records of a schema.
+func defaultsOf(schema avro.Schema) map[fieldKey]any {
+	defaults := map[fieldKey]any{}
+	collectDefaults(schema, defaults, map[avro.Schema]struct{}{})
+	return defaults
+}
+
+func collectDefaults(schema avro.Schema, defaults map[fieldKey]any, seen map[avro.Schema]struct{}) {
 	if _, ok := seen[schema]; ok {
-		return 0
+		return
 	}
 	seen[schema] = struct{}{}
 
-	size := 0
 	switch s := schema.(type) {
 	case *avro.RefSchema:
-		return defaultsSize(s.Schema(), seen)
+		collectDefaults(s.Schema(), defaults, seen)
 	case *avro.RecordSchema:
 		for _, field := range s.Fields() {
 			if field.HasDefault() {
-				size += valueSize(field.Default())
+				defaults[fieldKey{record: s.FullName(), field: field.Name()}] = field.Default()
 			}
-			size += defaultsSize(field.Type(), seen)
+			collectDefaults(field.Type(), defaults, seen)
 		}
 	case *avro.ArraySchema:
-		return defaultsSize(s.Items(), seen)
+		collectDefaults(s.Items(), defaults, seen)
 	case *avro.MapSchema:
-		return defaultsSize(s.Values(), seen)
+		collectDefaults(s.Values(), defaults, seen)
 	case *avro.UnionSchema:
 		for _, branch := range s.Types() {
-			size += defaultsSize(branch, seen)
+			collectDefaults(branch, defaults, seen)
 		}
 	}
-	return size
 }
 
 // valueSize returns how many bytes a default takes at most, with the index of a union branch and the length of a text or
