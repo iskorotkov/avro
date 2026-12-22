@@ -448,7 +448,8 @@ type Encoder struct {
 // NewEncoder returns a new encoder that writes to w using schema s.
 //
 // If the writer is an existing ocf file, it will append data using the
-// existing schema. If that schema differs from s and its field defaults take more
+// existing schema, with the field defaults of s when only those differ and it has
+// all that the file has. If the existing schema is used and its defaults take more
 // than 4 KiB, it returns an error.
 func NewEncoder(s string, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 	cfg := computeEncoderConfig(opts)
@@ -462,7 +463,8 @@ func NewEncoder(s string, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 // NewEncoderWithSchema returns a new encoder that writes to w using schema s.
 //
 // If the writer is an existing ocf file, it will append data using the
-// existing schema. If that schema differs from schema and its field defaults take
+// existing schema, with the field defaults of schema when only those differ and it has
+// all that the file has. If the existing schema is used and its defaults take
 // more than 4 KiB, it returns an error.
 func NewEncoderWithSchema(schema avro.Schema, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 	return newEncoder(schema, w, computeEncoderConfig(opts))
