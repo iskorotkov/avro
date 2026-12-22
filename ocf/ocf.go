@@ -448,7 +448,8 @@ type Encoder struct {
 // NewEncoder returns a new encoder that writes to w using schema s.
 //
 // If the writer is an existing ocf file, it will append data using the
-// existing schema.
+// existing schema. It returns an error if the field defaults of that schema take
+// more than 16 KiB, unless those of s do too.
 func NewEncoder(s string, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 	cfg := computeEncoderConfig(opts)
 	schema, err := avro.ParseWithCache(s, "", cfg.SchemaCache)
@@ -461,7 +462,8 @@ func NewEncoder(s string, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 // NewEncoderWithSchema returns a new encoder that writes to w using schema s.
 //
 // If the writer is an existing ocf file, it will append data using the
-// existing schema.
+// existing schema. It returns an error if the field defaults of that schema take
+// more than 16 KiB, unless those of schema do too.
 func NewEncoderWithSchema(schema avro.Schema, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 	return newEncoder(schema, w, computeEncoderConfig(opts))
 }
@@ -485,6 +487,9 @@ func newEncoder(schema avro.Schema, w io.Writer, cfg encoderConfig) (*Encoder, e
 			}
 			h, err := readHeader(reader, cache, cfg.CodecOptions)
 			if err != nil {
+				return nil, err
+			}
+			if err = checkAppendedDefaults(h.Schema, schema); err != nil {
 				return nil, err
 			}
 			if err = skipToEnd(reader, h.Sync); err != nil {
