@@ -39,8 +39,12 @@ func createEncoderOfArray(e *encoderContext, schema *ArraySchema, typ reflect2.T
 func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValDecoder {
 	sliceType := typ.(*reflect2.UnsafeSliceType)
 	item := arr.item()
-	uncovered := uncoveredMemory(arr.Items(), sliceType.Elem())
-	item.valuesWithoutInput = max(item.valuesWithoutInput, uncovered)
+	size := int(sliceType.Elem().Type1().Size())
+	if item.minWireSize == 0 {
+		item.valuesWithoutInput = max(item.valuesWithoutInput, size/bytesPerEmptyItemValue)
+	} else {
+		item.memory = size
+	}
 	decoder := chargeOnStart("decode array", item, decoderOfType(d, arr.Items(), sliceType.Elem()))
 
 	return &arrayDecoder{
@@ -48,7 +52,7 @@ func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValD
 		decoder: decoder,
 		item:    arr.item(),
 		chunk:   preallocItems(sliceType.Elem().Type1().Size()),
-		backed:  uncovered == 0,
+		backed:  item.minWireSize > 0 && size/item.minWireSize <= maxBackedMemory,
 	}
 }
 
@@ -57,7 +61,7 @@ type arrayDecoder struct {
 	decoder ValDecoder
 	item    itemShape
 	chunk   int
-	// backed reports whether the input that an item takes at least backs its memory.
+	// backed reports whether the input that an item takes at least pays for its memory.
 	backed bool
 }
 
@@ -78,7 +82,7 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		// Grow by what the input backs so a forged count cannot allocate ahead of it.
 		owed := r.owe(l, d.item.minWireSize)
 		for end := size + l; size < end; {
-			next := size + r.allocItems(end-size, d.chunk, d.backed && d.item.minWireSize > 0)
+			next := size + r.allocItems(end-size, d.chunk, d.backed)
 			sliceType.UnsafeGrow(ptr, next)
 			for ; size < next; size++ {
 				r.limits.owed -= owed

@@ -1117,3 +1117,30 @@ func TestSchemaCompatibility_ResolvedSchemasKeepTheirOwnDecoders(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaCompatibility_DefaultsCountTheirMemory(t *testing.T) {
+	defer ConfigTeardown()
+
+	parse := func(schema string) avro.Schema {
+		parsed, err := avro.ParseWithCache(schema, "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return parsed
+	}
+	type row struct {
+		Large *largeRecord `avro:"large"`
+	}
+	const large = `{"type":"record","name":"L","fields":[{"name":"ok","type":"boolean","default":true}]}`
+	schema, err := avro.NewSchemaCompatibility().Resolve(
+		parse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"a","type":"boolean"},{"name":"large","type":`+large+`,"default":{}}]}}`),
+		parse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"a","type":"boolean"}]}}`),
+	)
+	require.NoError(t, err)
+
+	allocated := allocatedBytes(func() {
+		data := append(append(avro.EncodeIntToBytes(10_000), make([]byte, 10_000)...), 0x00)
+		err = avro.Config{MaxValuesWithoutInput: 10_000}.Freeze().Unmarshal(schema, data, new([]row))
+	})
+
+	assert.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
+	assert.Less(t, allocated, uint64(100<<20))
+}

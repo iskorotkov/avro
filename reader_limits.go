@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+	"unsafe"
 
 	"github.com/modern-go/reflect2"
 )
@@ -34,9 +35,11 @@ const (
 	// bytesPerEmptyItemValue is how much memory of an array item that takes no bytes counts as one value.
 	bytesPerEmptyItemValue = 16
 
-	// maxItemBytesPerInputByte is how much memory of the Go value that holds an array item, a map value or what a
-	// pointer points to each byte of input it takes backs. The rest counts as values without input.
-	maxItemBytesPerInputByte = 2048
+	// bytesPerMemoryValue is how much memory of the Go values that decoding allocates counts as one value without input.
+	bytesPerMemoryValue = 512
+
+	// maxBackedMemory is how much memory each byte of input pays for.
+	maxBackedMemory = bytesPerMemoryValue * valuesPerInputByte
 
 	// maxRecursiveFields is how many fields of a record that can contain itself are allocated before they are decoded,
 	// since the first of them may hold the record again.
@@ -215,11 +218,18 @@ func (r *Reader) allowBlock(op string, n, minWireSize int) bool {
 	return true
 }
 
-// uncoveredMemory returns the memory of a value of typ that the least input a value of schema takes does not back,
-// counted as values without input.
-func uncoveredMemory(schema Schema, typ reflect2.Type) int {
-	size := int(typ.Type1().Size())
-	return max(0, size-saturatingMul(minWireSize(schema), maxItemBytesPerInputByte)) / bytesPerEmptyItemValue
+// newValue allocates a Go value of typ to decode into, or returns nil when its memory exceeds the limits.
+func (r *Reader) newValue(typ reflect2.Type) unsafe.Pointer {
+	if !r.chargeMemory(int(typ.Type1().Size())) {
+		return nil
+	}
+	return typ.UnsafeNew()
+}
+
+// chargeMemory counts size bytes of memory that decoding takes toward the values without input, wherever they are
+// allocated, so that input of few bytes cannot fill large Go types without end.
+func (r *Reader) chargeMemory(size int) bool {
+	return size < bytesPerMemoryValue || r.chargeValues("allocate value", size/bytesPerMemoryValue)
 }
 
 // owe reserves the input an allowed block of n items takes, at least minWireSize bytes each, and returns how much of it
@@ -236,9 +246,10 @@ func (r *Reader) owe(n, minWireSize int) int {
 // Their total may exceed `Config.MaxValuesWithoutInput` by valuesPerInputByte for each byte the value has read,
 // so input that takes few or no bytes cannot build unbounded data.
 func (r *Reader) startItem(op string, values int) bool {
-	if values == 0 || r.limits.helper {
-		return true
-	}
+	return values == 0 || r.limits.helper || r.chargeValues(op, values)
+}
+
+func (r *Reader) chargeValues(op string, values int) bool {
 	// Neither sum can overflow: each term is at most the largest int.
 	used := uint64(values) + uint64(r.limits.withoutInput)
 	read := min(uint64(r.offset()-r.limits.start), math.MaxInt/valuesPerInputByte)
@@ -251,9 +262,10 @@ func (r *Reader) startItem(op string, values int) bool {
 	return true
 }
 
-// startBlockItem charges the values an item of an array or map builds that take no bytes, as startItem does.
+// startBlockItem charges the values an item of an array or map builds that take no bytes, as startItem does, and the
+// memory it takes.
 func (r *Reader) startBlockItem(op string, item itemShape) bool {
-	if !r.startItem(op, item.valuesWithoutInput) {
+	if !r.startItem(op, item.valuesWithoutInput) || !r.chargeMemory(item.memory) {
 		return false
 	}
 	if item.minWireSize == 0 && !r.limits.helper {
@@ -263,14 +275,16 @@ func (r *Reader) startBlockItem(op string, item itemShape) bool {
 }
 
 // shareLimits runs fn with the helper reader rr counting its elements toward the limits of the value r is decoding,
-// so the elements of a field default count like any other. The values it builds that take no bytes are charged
-// by the default's decoder before it runs, so rr charges none.
+// so the elements and the memory of a field default count like any other. The values it builds that take no bytes are
+// charged by the default's decoder before it runs, so rr charges none.
 func (r *Reader) shareLimits(rr *Reader, fn func()) {
 	saved := r.limits
 	rr.limits = r.limits
 	rr.limits.helper = true
 	rr.limits.owed = 0
+	rr.limits.start = rr.offset() - (r.offset() - r.limits.start)
 	defer func() {
+		saved.withoutInput = rr.limits.withoutInput
 		saved.sliceElem, saved.mapElem = rr.limits.sliceElem, rr.limits.mapElem
 		r.limits = saved
 		rr.limits = readerLimits{}

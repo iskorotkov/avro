@@ -58,7 +58,8 @@ type defaultDecoder struct {
 
 // Decode implements ValDecoder.
 // The default is decoded from its own bytes as part of the value being decoded, so it counts toward its limits;
-// a limit it exceeds is reported on r, and one that its field rejects leaves the field as it is. What it builds without input is charged once, here, so the helper reader charges none.
+// a limit it exceeds is reported on r, and one that its field rejects leaves the field as it is. The values it builds
+// without input are charged once, here, so the helper reader charges none.
 // Its strings share the encoded default, which is never written, so a long string default costs nothing to repeat.
 func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	if !r.startItem("decode default", d.values) {
@@ -75,41 +76,27 @@ func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 }
 
 // defaultCost returns how many values decoding def into typ builds each time. A null, or a plain scalar or string
-// field, is filled in place, sharing the bytes of a string, so it builds nothing. The strings of any other target share
-// their bytes too, except those a text unmarshaler may copy, so there each byte counts.
+// field, is filled in place, sharing the bytes of a string, so it builds nothing.
 func defaultCost(def any, typ reflect2.Type) int {
-	switch {
-	case typ.Kind() == reflect.Interface:
-		return defaultValues(def, true)
-	case def == nil, isPlainScalar(typ):
+	if typ.Kind() != reflect.Interface && (def == nil || isPlainScalar(typ)) {
 		return 0
-	case typ.Implements(textUnmarshalerType) || reflect2.PtrTo(typ).Implements(textUnmarshalerType):
-		return defaultValues(def, false)
-	default:
-		return defaultValues(def, true)
 	}
+	return defaultValues(def)
 }
 
 // defaultValues returns how many values a default builds: each of its values, and each byte of its bytes and fixed
-// values, and of its strings and map keys unless they are shared.
-func defaultValues(v any, sharedStrings bool) int {
+// values. Its strings and map keys share their bytes.
+func defaultValues(v any) int {
 	n := 1
 	switch v := v.(type) {
-	case nil:
-	case string:
-		if !sharedStrings {
-			n = saturatingAdd(n, len(v))
-		}
+	case nil, string:
 	case []any:
 		for _, item := range v {
-			n = saturatingAdd(n, defaultValues(item, sharedStrings))
+			n = saturatingAdd(n, defaultValues(item))
 		}
 	case map[string]any:
-		for key, item := range v {
-			if !sharedStrings {
-				n = saturatingAdd(n, len(key))
-			}
-			n = saturatingAdd(n, defaultValues(item, sharedStrings))
+		for _, item := range v {
+			n = saturatingAdd(n, defaultValues(item))
 		}
 	default:
 		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {

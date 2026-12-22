@@ -45,15 +45,21 @@ type textMarshalerCodec struct {
 }
 
 func (c textMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
-	obj := c.typ.UnsafeIndirect(ptr)
+	obj := valueAt(c.typ, ptr)
 	if reflect2.IsNil(obj) {
 		ptrType := c.typ.(*reflect2.UnsafePtrType)
-		newPtr := ptrType.Elem().UnsafeNew()
+		newPtr := r.newValue(ptrType.Elem())
+		if newPtr == nil {
+			return
+		}
 		*(*unsafe.Pointer)(ptr) = newPtr
-		obj = c.typ.UnsafeIndirect(ptr)
+		obj = valueAt(c.typ, ptr)
 	}
 	unmarshaler := obj.(encoding.TextUnmarshaler)
 	b := r.ReadBytes()
+	if r.Error != nil || !r.chargeMemory(len(b)) {
+		return
+	}
 	err := unmarshaler.UnmarshalText(b)
 	if err != nil {
 		r.ReportError("textMarshalerCodec", err.Error())
@@ -61,7 +67,7 @@ func (c textMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 }
 
 func (c textMarshalerCodec) Encode(ptr unsafe.Pointer, w *Writer) {
-	obj := c.typ.UnsafeIndirect(ptr)
+	obj := valueAt(c.typ, ptr)
 	if c.typ.IsNullable() && reflect2.IsNil(obj) {
 		w.WriteBytes(nil)
 		return
@@ -80,7 +86,7 @@ type textAppenderCodec struct {
 }
 
 func (c textAppenderCodec) Encode(ptr unsafe.Pointer, w *Writer) {
-	obj := c.typ.UnsafeIndirect(ptr)
+	obj := valueAt(c.typ, ptr)
 	if c.typ.IsNullable() && reflect2.IsNil(obj) {
 		w.WriteBytes(nil)
 		return

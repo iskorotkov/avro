@@ -952,7 +952,7 @@ func TestDefaultCost(t *testing.T) {
 		{name: "string into a string field shares its bytes", def: "abc", typ: reflect2.TypeOf(""), want: 0},
 		{name: "null into a pointer field", def: nil, typ: reflect2.TypeOf((*int)(nil)), want: 0},
 		{name: "null decoded generically", def: nil, typ: reflect2.TypeOf((*any)(nil)).(reflect2.PtrType).Elem(), want: 1},
-		{name: "string into a text unmarshaler copies its bytes", def: "abc", typ: reflect2.TypeOf(testEnumTextUnmarshaler(0)), want: 4},
+		{name: "string into a text unmarshaler", def: "abc", typ: reflect2.TypeOf(testEnumTextUnmarshaler(0)), want: 1},
 		{name: "string into a named string type", def: "abc", typ: reflect2.TypeOf(name("")), want: 0},
 		{name: "string decoded generically shares its bytes", def: "abc", typ: reflect2.TypeOf((*any)(nil)).(reflect2.PtrType).Elem(), want: 1},
 		{name: "bytes are copied", def: []byte("abc"), typ: reflect2.TypeOf([]byte(nil)), want: 4},
@@ -981,13 +981,13 @@ func TestDecoder_DefaultsCountWhatTheTargetBuilds(t *testing.T) {
 
 	writer := MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"}]}}`)
 	reader := MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"},` +
-		`{"name":"s","type":"string","default":"` + strings.Repeat("x", 1000) + `"},{"name":"p","type":["null","int"],"default":null}]}}`)
+		`{"name":"s","type":"string","default":"` + strings.Repeat("x", 10_000) + `"},{"name":"p","type":["null","int"],"default":null}]}}`)
 	resolved, err := NewSchemaCompatibility().Resolve(reader, writer)
 	require.NoError(t, err)
 	api := Config{MaxValuesWithoutInput: 1000}.Freeze()
 	data := append(append(EncodeIntToBytes(200), bytes.Repeat([]byte{0x01}, 200)...), 0x00)
 
-	// A string field shares the default's bytes and a null builds nothing; a text unmarshaler copies all 1000 bytes.
+	// A string field shares the default's bytes and a null builds nothing; a text unmarshaler copies all 10,000 bytes.
 	tests := []struct {
 		name    string
 		target  any

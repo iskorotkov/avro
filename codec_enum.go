@@ -82,13 +82,16 @@ func (c *enumTextMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	if c.ptr {
 		obj = c.typ.PackEFace(ptr)
 	} else {
-		obj = c.typ.UnsafeIndirect(ptr)
+		obj = valueAt(c.typ, ptr)
 	}
 	if reflect2.IsNil(obj) {
 		ptrType := c.typ.(*reflect2.UnsafePtrType)
-		newPtr := ptrType.Elem().UnsafeNew()
+		newPtr := r.newValue(ptrType.Elem())
+		if newPtr == nil {
+			return
+		}
 		*(*unsafe.Pointer)(ptr) = newPtr
-		obj = c.typ.UnsafeIndirect(ptr)
+		obj = valueAt(c.typ, ptr)
 	}
 	unmarshaler := obj.(encoding.TextUnmarshaler)
 	if err := unmarshaler.UnmarshalText([]byte(symbol)); err != nil {
@@ -101,7 +104,7 @@ func (c *enumTextMarshalerCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	if c.ptr {
 		obj = c.typ.PackEFace(ptr)
 	} else {
-		obj = c.typ.UnsafeIndirect(ptr)
+		obj = valueAt(c.typ, ptr)
 	}
 	if c.typ.IsNullable() && reflect2.IsNil(obj) {
 		w.Error = errors.New("encoding nil enum text marshaler")
@@ -137,7 +140,7 @@ func (c *enumTextAppenderCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	if c.ptr {
 		obj = c.typ.PackEFace(ptr)
 	} else {
-		obj = c.typ.UnsafeIndirect(ptr)
+		obj = valueAt(c.typ, ptr)
 	}
 	if c.typ.IsNullable() && reflect2.IsNil(obj) {
 		w.Error = errors.New("encoding nil enum text appender")

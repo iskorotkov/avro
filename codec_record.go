@@ -172,7 +172,11 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 			if step.isPointer {
 				if *(*unsafe.Pointer)(fieldPtr) == nil {
-					newPtr := step.field.Type().(*reflect2.UnsafePtrType).Elem().UnsafeNew()
+					elemType := step.field.Type().(*reflect2.UnsafePtrType).Elem()
+					newPtr := r.newValue(elemType)
+					if newPtr == nil {
+						return
+					}
 					*(*unsafe.Pointer)(fieldPtr) = newPtr
 				}
 

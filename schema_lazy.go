@@ -38,6 +38,8 @@ type itemShape struct {
 	// valuesWithoutInput is the number of values one item builds that take no bytes, such as nulls and empty records.
 	// It is zero when the bytes of the item always allow for them.
 	valuesWithoutInput int
+	// memory is how many bytes of memory the Go value that holds one item takes, zero when that does not depend on it.
+	memory int
 }
 
 // shapeOf returns the shape of a value of schema.

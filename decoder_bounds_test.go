@@ -516,10 +516,11 @@ func TestDecoder_UnionIntoMapOfOtherInterfaceIsUnsupported(t *testing.T) {
 func TestDecoder_UnionOfRegisteredStructOfOnePointer(t *testing.T) {
 	defer ConfigTeardown()
 
-	type single struct {
+	type pointer struct {
 		A *int `avro:"a"`
 		_ struct{}
 	}
+	type single struct{ pointer }
 	avro.Register("single", single{})
 	schema := avro.MustParse(`["null","int",{"type":"record","name":"single","fields":[{"name":"a","type":["null","int"]}]}]`)
 
@@ -530,13 +531,29 @@ func TestDecoder_UnionOfRegisteredStructOfOnePointer(t *testing.T) {
 	assert.Equal(t, 7, *got.(single).A)
 }
 
-func TestDecoder_LargeValuesOfFewBytesCountTheirMemory(t *testing.T) {
+type (
+	largeRecord struct {
+		OK   bool `avro:"ok"`
+		Rest [1 << 15]byte
+	}
+	largeEmbedding struct {
+		*largeRecord
+	}
+	largeText struct {
+		Rest [1 << 15]byte
+	}
+	largeUnion struct {
+		Rest [1 << 15]byte
+	}
+)
+
+func (*largeText) UnmarshalText([]byte) error { return nil }
+func (*largeUnion) FromAny(any) error         { return nil }
+func (*largeUnion) ToAny() (any, error)       { return true, nil }
+
+func TestDecoder_LargeValuesCountTheirMemory(t *testing.T) {
 	defer ConfigTeardown()
 
-	type wide struct {
-		OK   bool `avro:"ok"`
-		Rest [1 << 14]byte
-	}
 	const record = `{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"}]}`
 	tests := []struct {
 		name   string
@@ -544,26 +561,43 @@ func TestDecoder_LargeValuesOfFewBytesCountTheirMemory(t *testing.T) {
 		item   []byte
 		v      func() any
 	}{
-		{name: "items", schema: `{"type":"array","items":` + record + `}`, item: []byte{0x00}, v: func() any { return new([]wide) }},
-		{name: "pointers", schema: `{"type":"array","items":` + record + `}`, item: []byte{0x00}, v: func() any { return new([]*wide) }},
-		{name: "nullable pointers", schema: `{"type":"array","items":["null",` + record + `]}`, item: []byte{0x02, 0x00}, v: func() any { return new([]*wide) }},
-		{name: "map values", schema: `{"type":"map","values":` + record + `}`, item: []byte{0x02, 'k', 0x00}, v: func() any { return new(map[string]wide) }},
+		{name: "items", schema: record, item: []byte{0x00}, v: func() any { return new([]largeRecord) }},
+		{name: "pointers", schema: record, item: []byte{0x00}, v: func() any { return new([]*largeRecord) }},
+		{name: "embedded pointers", schema: record, item: []byte{0x00}, v: func() any { return new([]largeEmbedding) }},
+		{name: "nullable pointers", schema: `["null",` + record + `]`, item: []byte{0x02, 0x00}, v: func() any { return new([]*largeRecord) }},
+		{name: "registered values", schema: `["null",{"type":"record","name":"Registered","fields":[{"name":"ok","type":"boolean"}]}]`, item: []byte{0x02, 0x00}, v: func() any { return new([]any) }},
+		{name: "union converters", schema: `["null","boolean"]`, item: []byte{0x02, 0x00}, v: func() any { return new([]*largeUnion) }},
+		{name: "text unmarshalers", schema: `"string"`, item: []byte{0x00}, v: func() any { return new([]*largeText) }},
+		{name: "enum text unmarshalers", schema: `{"type":"enum","name":"E","symbols":["a"]}`, item: []byte{0x00}, v: func() any { return new([]*largeText) }},
 	}
 
+	check := func(t *testing.T, schema string, item []byte, v func() any) {
+		t.Helper()
+
+		parsed := avro.MustParse(schema)
+		data := func(items int) []byte {
+			return append(append(avro.EncodeIntToBytes(items), bytes.Repeat(item, items)...), 0x00)
+		}
+		api := avro.Config{MaxValuesWithoutInput: 10_000}.Freeze()
+		api.Register("Registered", largeRecord{})
+
+		require.NoError(t, api.Unmarshal(parsed, data(100), v()))
+		allocated := allocatedBytes(func() {
+			assert.ErrorIs(t, api.Unmarshal(parsed, data(10_000), v()), avro.ErrMaxValuesWithoutInput)
+		})
+		assert.Less(t, allocated, uint64(100<<20))
+	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			schema := avro.MustParse(test.schema)
-			data := func(items int) []byte {
-				return append(append(avro.EncodeIntToBytes(items), bytes.Repeat(test.item, items)...), 0x00)
-			}
-
-			require.NoError(t, avro.Unmarshal(schema, data(500), test.v()))
-			allocated := allocatedBytes(func() {
-				assert.ErrorIs(t, avro.Unmarshal(schema, data(100_000), test.v()), avro.ErrMaxValuesWithoutInput)
-			})
-			assert.Less(t, allocated, uint64(200<<20))
+			check(t, `{"type":"array","items":`+test.schema+`}`, test.item, test.v)
 		})
 	}
+	t.Run("map values", func(t *testing.T) {
+		check(t, `{"type":"map","values":`+record+`}`, []byte{0x02, 'k', 0x00}, func() any { return new(map[string]largeRecord) })
+	})
+	t.Run("map keys", func(t *testing.T) {
+		check(t, `{"type":"map","values":"null"}`, []byte{0x00}, func() any { return new(map[*largeText]any) })
+	})
 }
 
 func TestDecoder_BytesAllowForValuesOnce(t *testing.T) {

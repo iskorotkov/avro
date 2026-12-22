@@ -44,7 +44,7 @@ func createEncoderOfMap(e *encoderContext, schema *MapSchema, typ reflect2.Type)
 func decoderOfMap(d *decoderContext, m *MapSchema, typ reflect2.Type) ValDecoder {
 	mapType := typ.(*reflect2.UnsafeMapType)
 	value := m.value()
-	value.valuesWithoutInput = max(value.valuesWithoutInput, uncoveredMemory(m.Values(), mapType.Elem()))
+	value.memory = int(mapType.Elem().Type1().Size())
 	decoder := chargeOnStart("decode map", value, decoderOfType(d, m.Values(), mapType.Elem()))
 
 	return &mapDecoder{
@@ -112,7 +112,7 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 func decoderOfMapUnmarshaler(d *decoderContext, m *MapSchema, typ reflect2.Type) ValDecoder {
 	mapType := typ.(*reflect2.UnsafeMapType)
 	value := m.value()
-	value.valuesWithoutInput = max(value.valuesWithoutInput, uncoveredMemory(m.Values(), mapType.Elem()))
+	value.memory = int(mapType.Elem().Type1().Size())
 	decoder := chargeOnStart("decode map", value, decoderOfType(d, m.Values(), mapType.Elem()))
 
 	return &mapDecoderUnmarshaler{
@@ -153,13 +153,19 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 		owed := r.owe(l, mapEntryWireSize(d.value))
 		for range l {
 			r.limits.owed -= owed
-			keyPtr := d.keyType.UnsafeNew()
-			keyObj := d.keyType.UnsafeIndirect(keyPtr)
+			keyPtr := r.newValue(d.keyType)
+			if keyPtr == nil {
+				return
+			}
+			keyObj := valueAt(d.keyType, keyPtr)
 			if reflect2.IsNil(keyObj) {
 				ptrType := d.keyType.(*reflect2.UnsafePtrType)
-				newPtr := ptrType.Elem().UnsafeNew()
+				newPtr := r.newValue(ptrType.Elem())
+				if newPtr == nil {
+					return
+				}
 				*(*unsafe.Pointer)(keyPtr) = newPtr
-				keyObj = d.keyType.UnsafeIndirect(keyPtr)
+				keyObj = valueAt(d.keyType, keyPtr)
 			}
 			unmarshaler := keyObj.(encoding.TextUnmarshaler)
 			key := r.ReadBytes()
@@ -265,7 +271,7 @@ func (e *mapEncoderMarshaller) Encode(ptr unsafe.Pointer, w *Writer) {
 			for i = 0; w.Error == nil && iter.HasNext() && i < blockLength; i++ {
 				keyPtr, elemPtr := iter.UnsafeNext()
 
-				obj := e.keyType.UnsafeIndirect(keyPtr)
+				obj := valueAt(e.keyType, keyPtr)
 				if e.keyType.IsNullable() && reflect2.IsNil(obj) {
 					w.Error = errors.New("avro: mapEncoderMarshaller: encoding nil TextMarshaller")
 					return int64(0)
@@ -324,7 +330,7 @@ func (e *mapEncoderAppender) Encode(ptr unsafe.Pointer, w *Writer) {
 			for i = 0; w.Error == nil && iter.HasNext() && i < blockLength; i++ {
 				keyPtr, elemPtr := iter.UnsafeNext()
 
-				obj := e.keyType.UnsafeIndirect(keyPtr)
+				obj := valueAt(e.keyType, keyPtr)
 				if e.keyType.IsNullable() && reflect2.IsNil(obj) {
 					w.Error = errors.New("avro: mapEncoderAppender: encoding nil TextAppender")
 					return int64(0)

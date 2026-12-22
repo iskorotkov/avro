@@ -119,10 +119,10 @@ func (d *valueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	d.decoder.Decode(ptr, r)
 }
 
-// chargeOnStart returns dec charging the values that take no bytes each item of the given shape builds as the item
-// starts, or dec itself when it builds none.
+// chargeOnStart returns dec charging the values that take no bytes each item of the given shape builds, and its memory,
+// as the item starts, or dec itself when there is nothing to charge.
 func chargeOnStart(op string, item itemShape, dec ValDecoder) ValDecoder {
-	if item.valuesWithoutInput == 0 {
+	if item.valuesWithoutInput == 0 && item.memory < bytesPerMemoryValue {
 		return dec
 	}
 	return &startItemDecoder{op: op, item: item, decoder: dec}

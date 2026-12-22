@@ -249,8 +249,6 @@ func decoderOfNullableUnion(d *decoderContext, schema Schema, typ reflect2.Type)
 		typ:     baseTyp,
 		isPtr:   isPtr,
 		decoder: decoder,
-
-		uncovered: uncoveredMemory(union.Types()[typeIdx], baseTyp),
 	}
 }
 
@@ -259,8 +257,6 @@ type unionNullableDecoder struct {
 	typ     reflect2.Type
 	isPtr   bool
 	decoder ValDecoder
-	// uncovered is what each new value counts toward the values without input for its memory.
-	uncovered int
 }
 
 func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
@@ -314,10 +310,10 @@ func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	if *(*unsafe.Pointer)(ptr) == nil {
 		// Create new instance.
-		if !r.startItem("decode union", d.uncovered) {
+		newPtr := r.newValue(d.typ)
+		if newPtr == nil {
 			return
 		}
-		newPtr := d.typ.UnsafeNew()
 		d.decoder.Decode(newPtr, r)
 		*(*unsafe.Pointer)(ptr) = newPtr
 		return
@@ -617,7 +613,10 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		newPtr = mapType.UnsafeMakeSlice(0, 0)
 
 	default:
-		newPtr = typ.UnsafeNew()
+		newPtr = r.newValue(typ)
+		if newPtr == nil {
+			return
+		}
 	}
 
 	d.decoders[i].Decode(newPtr, r)
@@ -625,10 +624,10 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	*pObj = valueAt(typ, newPtr)
 }
 
-// valueAt returns the value of typ at ptr. A struct of one pointer and fields of no size is kept in an interface in a
-// way reflect2 does not know.
+// valueAt returns the value of typ at ptr. Go keeps a struct or an array that amounts to one pointer in an interface as
+// that pointer, also where reflect2 does not know it, as with fields of no size.
 func valueAt(typ reflect2.Type, ptr unsafe.Pointer) any {
-	if t := typ.Type1(); t.Kind() == reflect.Struct && t.Size() == unsafe.Sizeof(ptr) && t.NumField() > 1 {
+	if t := typ.Type1(); (t.Kind() == reflect.Struct || t.Kind() == reflect.Array) && t.Size() == unsafe.Sizeof(ptr) {
 		return reflect.NewAt(t, ptr).Elem().Interface()
 	}
 	return typ.UnsafeIndirect(ptr)
@@ -675,7 +674,10 @@ func (d *unionConverterFromAnyCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	if d.typ.Kind() == reflect.Pointer {
 		ptrType := d.typ.(*reflect2.UnsafePtrType).Elem()
-		elemPtr := ptrType.UnsafeNew()
+		elemPtr := r.newValue(ptrType)
+		if elemPtr == nil {
+			return
+		}
 		*(*unsafe.Pointer)(ptr) = elemPtr
 	}
 	target := d.typ.UnsafeIndirect(ptr)
