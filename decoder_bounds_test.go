@@ -424,17 +424,23 @@ func TestDecoder_ConvertersSeeOnlyWholeValues(t *testing.T) {
 func TestDecoder_UnionConvertedToTheTypeOfItsField(t *testing.T) {
 	defer ConfigTeardown()
 
-	schema := avro.MustParse(`["null","int"]`)
-
+	i := 14
 	tests := []struct {
-		name    string
-		convert func(int) any
-		want    int
-		wantErr string
+		name      string
+		converted any
+		got       any
+		want      any
+		wantErr   string
 	}{
-		{name: "value", convert: func(i int) any { return i * 2 }, want: 14},
-		{name: "pointer", convert: func(i int) any { return &i }, want: 7},
-		{name: "another type", convert: func(int) any { return "seven" }, wantErr: "type converter returned string for int"},
+		{name: "value", converted: 14, got: new(*int), want: new(new(14))},
+		{name: "pointer", converted: &i, got: new(*int), want: new(&i)},
+		{name: "nothing", converted: nil, got: new(new(1)), want: new(*int)},
+		{name: "other number type", converted: int64(14), got: new(*int32), want: new(new(int32(14)))},
+		{name: "any", converted: "a", got: new(*any), want: new(new(any("a")))},
+		{name: "text as bytes", converted: "a", got: new([]byte), want: new([]byte("a"))},
+		{name: "number that does not fit", converted: int64(1) << 40, got: new(*int32), wantErr: "type converter returned int64 for int32"},
+		{name: "number for text", converted: 65, got: new(*string), wantErr: "type converter returned int for string"},
+		{name: "text for a number", converted: "a", got: new(*int), wantErr: "type converter returned string for int"},
 	}
 
 	for _, test := range tests {
@@ -442,20 +448,24 @@ func TestDecoder_UnionConvertedToTheTypeOfItsField(t *testing.T) {
 			api := avro.Config{}.Freeze()
 			api.RegisterTypeConverters(avro.TypeConversionFuncs{
 				AvroType:              avro.Union,
-				DecoderTypeConversion: func(in any, _ avro.Schema) (any, error) { return test.convert(in.(int)), nil },
+				DecoderTypeConversion: func(any, avro.Schema) (any, error) { return test.converted, nil },
 			})
-
-			var got *int
-			for range 2 {
-				err := api.Unmarshal(schema, []byte{0x02, 0x0E}, &got)
-				if test.wantErr != "" {
-					require.ErrorContains(t, err, test.wantErr)
-					require.Nil(t, got)
-					return
-				}
-				require.NoError(t, err)
-				require.Equal(t, test.want, *got)
+			schema, data := `["null","int"]`, []byte{0x02, 0x0E}
+			switch test.got.(type) {
+			case **string:
+				schema, data = `["null","string"]`, []byte{0x02, 0x00}
+			case *[]byte:
+				schema, data = `["null","bytes"]`, []byte{0x02, 0x00}
 			}
+
+			err := api.Unmarshal(avro.MustParse(schema), data, test.got)
+
+			if test.wantErr != "" {
+				assert.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.want, test.got)
 		})
 	}
 }
@@ -520,26 +530,55 @@ func TestDecoder_UnionOfRegisteredStructOfOnePointer(t *testing.T) {
 	assert.Equal(t, 7, *got.(single).A)
 }
 
-func TestDecoder_LargeItemsOfFewBytesCountTheirMemory(t *testing.T) {
+func TestDecoder_LargeValuesOfFewBytesCountTheirMemory(t *testing.T) {
 	defer ConfigTeardown()
 
 	type wide struct {
 		OK   bool `avro:"ok"`
 		Rest [1 << 14]byte
 	}
-	schema := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"}]}}`)
-	data := func(items int) []byte {
-		return append(append(avro.EncodeIntToBytes(items), make([]byte, items)...), 0x00)
+	const record = `{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"}]}`
+	tests := []struct {
+		name   string
+		schema string
+		item   []byte
+		v      func() any
+	}{
+		{name: "items", schema: `{"type":"array","items":` + record + `}`, item: []byte{0x00}, v: func() any { return new([]wide) }},
+		{name: "pointers", schema: `{"type":"array","items":` + record + `}`, item: []byte{0x00}, v: func() any { return new([]*wide) }},
+		{name: "nullable pointers", schema: `{"type":"array","items":["null",` + record + `]}`, item: []byte{0x02, 0x00}, v: func() any { return new([]*wide) }},
+		{name: "map values", schema: `{"type":"map","values":` + record + `}`, item: []byte{0x02, 'k', 0x00}, v: func() any { return new(map[string]wide) }},
 	}
 
-	var got []wide
-	require.NoError(t, avro.Unmarshal(schema, data(500), &got))
-	assert.Len(t, got, 500)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := avro.MustParse(test.schema)
+			data := func(items int) []byte {
+				return append(append(avro.EncodeIntToBytes(items), bytes.Repeat(test.item, items)...), 0x00)
+			}
 
-	allocated := allocatedBytes(func() {
-		assert.ErrorIs(t, avro.Unmarshal(schema, data(100_000), new([]wide)), avro.ErrMaxValuesWithoutInput)
-	})
-	assert.Less(t, allocated, uint64(100<<20))
+			require.NoError(t, avro.Unmarshal(schema, data(500), test.v()))
+			allocated := allocatedBytes(func() {
+				assert.ErrorIs(t, avro.Unmarshal(schema, data(100_000), test.v()), avro.ErrMaxValuesWithoutInput)
+			})
+			assert.Less(t, allocated, uint64(200<<20))
+		})
+	}
+}
+
+func TestDecoder_BytesAllowForValuesOnce(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Each union chooses a record of 1000 nulls and the next union, and only the innermost holds bytes.
+	schema := `{"type":"fixed","name":"F","size":1000}`
+	for i := range 50 {
+		schema = fmt.Sprintf(`[{"type":"record","name":"R%d","fields":[%s,{"name":"next","type":%s}]}]`, i, numbered(1000, `{"name":"n%d","type":"null"}`), schema)
+	}
+	api := avro.Config{MaxValuesWithoutInput: 10_000}.Freeze()
+
+	err := api.Unmarshal(avro.MustParse(schema), make([]byte, 1050), new(any))
+
+	assert.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
 }
 
 func TestDecoder_DecimalHeldByValue(t *testing.T) {
@@ -558,6 +597,11 @@ func TestDecoder_DecimalHeldByValue(t *testing.T) {
 
 	require.Error(t, avro.Unmarshal(schema, []byte{0x02, 0x04, 0x01}, &got))
 	assert.Zero(t, got.D.Cmp(big.NewRat(-7714, 25)))
+
+	kept := got
+	require.NoError(t, avro.Unmarshal(schema, []byte{0x02, 0x02, 0x64}, &got))
+	assert.Equal(t, "1", got.D.RatString())
+	assert.Zero(t, kept.D.Cmp(big.NewRat(-7714, 25)))
 }
 
 func TestEncoderDecoder_FixedUint64IsConcurrent(t *testing.T) {

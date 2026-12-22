@@ -1770,6 +1770,11 @@ func TestDecoder_ValuesWithoutInputShareOneBudget(t *testing.T) {
 	for i := 1; i <= 9; i++ {
 		doubled = fmt.Sprintf(`{"type":"record","name":"L%d","fields":[{"name":"a","type":%s},{"name":"b","type":"L%d"}]}`, i, doubled, i-1)
 	}
+	var nulls []string
+	for i := range 500 {
+		nulls = append(nulls, fmt.Sprintf(`{"name":"n%d","type":"null"}`, i))
+	}
+	wideNulls := `{"type":"record","name":"W","fields":[` + strings.Join(nulls, ",") + `]}`
 	row := func(typ string) string {
 		return `{"type":"record","name":"R","fields":[{"name":"i","type":"int"},{"name":"n","type":` + typ + `}]}`
 	}
@@ -1785,6 +1790,7 @@ func TestDecoder_ValuesWithoutInputShareOneBudget(t *testing.T) {
 		{name: "values of no bytes", schema: `"null"`, limit: 100, count: math.MaxInt64, data: []byte{0x00}, want: 100, wantErr: avro.ErrMaxValuesWithoutInput},
 		// Each row builds 1024 values, 516 of them allowed by the row and its one byte.
 		{name: "rows that build many values", schema: row(doubled), limit: 1100, count: 1000, data: make([]byte, 1000), want: 1, wantErr: avro.ErrMaxValuesWithoutInput},
+		{name: "rows with columns of nulls", schema: row(wideNulls), limit: 600, count: 1000, data: make([]byte, 1000), want: 1000},
 		{name: "rows of nested records", schema: row(`{"type":"record","name":"A","fields":[{"name":"b","type":{"type":"record","name":"B","fields":[{"name":"n","type":"null"}]}}]}`), limit: 100, count: 1000, data: make([]byte, 1000), want: 1000},
 	}
 

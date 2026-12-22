@@ -3,7 +3,8 @@ package avro
 import "fmt"
 
 // identityBeyondFingerprint returns what sets codecs of schemas with one fingerprint apart: the fingerprints of named
-// schemas the schema references but does not define, and the defaults of its fields.
+// schemas the schema references but does not define, and what a fingerprint leaves out of its fields, enums and numbers:
+// their aliases, defaults and what schema resolution made of them.
 func identityBeyondFingerprint(schema Schema) []byte {
 	return appendIdentity(nil, schema, map[NamedSchema]struct{}{})
 }
@@ -23,11 +24,20 @@ func appendIdentity(identity []byte, schema Schema, seen map[NamedSchema]struct{
 		fp := schema.Fingerprint()
 		identity = append(identity, fp[:]...)
 	}
-	if rec, ok := schema.(*RecordSchema); ok {
-		for _, field := range rec.Fields() {
-			if field.hasDef {
-				identity = fmt.Appendf(identity, "%q=%#v;", field.name, field.def)
+	switch s := schema.(type) {
+	case *RecordSchema:
+		for _, field := range s.Fields() {
+			if field.hasDef || field.action != "" || len(field.aliases) > 0 {
+				identity = fmt.Appendf(identity, "%q%q%q%t%#v;", field.name, field.action, field.aliases, field.hasDef, field.def)
 			}
+		}
+	case *EnumSchema:
+		if s.def != "" || len(s.encodedSymbols) > 0 {
+			identity = fmt.Appendf(identity, "%q%q%q;", s.full, s.def, s.encodedSymbols)
+		}
+	case *PrimitiveSchema:
+		if s.encodedType != "" {
+			identity = fmt.Appendf(identity, "%q%q;", s.typ, s.encodedType)
 		}
 	}
 	for _, child := range schemaChildren(schema) {

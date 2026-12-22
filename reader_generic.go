@@ -284,7 +284,9 @@ func byteArrayType(size int) (reflect.Type, error) {
 		return nil, fmt.Errorf("avro: more than %d different sizes of fixed", maxByteArrayTypes)
 	}
 	typ := reflect.ArrayOf(size, byteType)
-	byteArrayTypes.Store(size, typ)
+	if _, known := byteArrayTypes.LoadOrStore(size, typ); known {
+		byteArrayTypeCount.Add(-1)
+	}
 	return typ, nil
 }
 

@@ -39,11 +39,8 @@ func createEncoderOfArray(e *encoderContext, schema *ArraySchema, typ reflect2.T
 func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValDecoder {
 	sliceType := typ.(*reflect2.UnsafeSliceType)
 	item := arr.item()
-	size := int(sliceType.Elem().Type1().Size())
-	backed := saturatingMul(item.minWireSize, maxItemBytesPerInputByte)
-	if size > backed {
-		item.valuesWithoutInput = max(item.valuesWithoutInput, (size-backed)/bytesPerEmptyItemValue)
-	}
+	uncovered := uncoveredMemory(arr.Items(), sliceType.Elem())
+	item.valuesWithoutInput = max(item.valuesWithoutInput, uncovered)
 	decoder := chargeOnStart("decode array", item, decoderOfType(d, arr.Items(), sliceType.Elem()))
 
 	return &arrayDecoder{
@@ -51,7 +48,7 @@ func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValD
 		decoder: decoder,
 		item:    arr.item(),
 		chunk:   preallocItems(sliceType.Elem().Type1().Size()),
-		backed:  size <= backed,
+		backed:  uncovered == 0,
 	}
 }
 

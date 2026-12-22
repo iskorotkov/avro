@@ -16,6 +16,8 @@ type recordFacts struct {
 	height int
 	// minSize is a lower bound on the number of bytes a value of the record occupies on the wire.
 	minSize int
+	// ownSize is the part of minSize that no union, array or map the record holds counts toward its own values.
+	ownSize int
 	// valuesWithoutInput is how many values a value of the record builds without reading input through the fields it
 	// reads; the defaults that schema resolution fills in are counted by their decoders, which know what they build.
 	valuesWithoutInput int
@@ -114,6 +116,7 @@ func (f *factsFinder) closeGroup(root *RecordSchema) {
 		facts := recordFacts{
 			height:             heightOfFields(rec, sizes),
 			minSize:            sizes[rec],
+			ownSize:            ownSizeOfFields(rec, sizes),
 			valuesWithoutInput: counter.count(rec),
 		}
 		if recursive || f.self[rec] {
@@ -121,6 +124,21 @@ func (f *factsFinder) closeGroup(root *RecordSchema) {
 		}
 		rec.facts.store(facts)
 	}
+}
+
+// ownSizeOfFields returns the own size of rec from its fields, where a record of its group counts as no bytes.
+func ownSizeOfFields(rec *RecordSchema, group map[*RecordSchema]int) int {
+	total := 0
+	for field := range wireFields(rec) {
+		total = saturatingAdd(total, ownWireSize(field.Type(), func(child *RecordSchema) int {
+			if _, ok := group[child]; ok {
+				return 0
+			}
+			facts, _ := child.facts.load()
+			return facts.ownSize
+		}))
+	}
+	return total
 }
 
 // heightOfFields returns how many containers nest below rec before the data ends or reaches a record of its group.

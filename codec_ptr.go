@@ -13,17 +13,22 @@ func decoderOfPtr(d *decoderContext, schema Schema, typ reflect2.Type) ValDecode
 
 	decoder := decoderOfType(d, schema, elemType)
 
-	return &dereferenceDecoder{typ: elemType, decoder: decoder}
+	return &dereferenceDecoder{typ: elemType, uncovered: uncoveredMemory(schema, elemType), decoder: decoder}
 }
 
 type dereferenceDecoder struct {
-	typ     reflect2.Type
-	decoder ValDecoder
+	typ reflect2.Type
+	// uncovered is what each new value counts toward the values without input for its memory.
+	uncovered int
+	decoder   ValDecoder
 }
 
 func (d *dereferenceDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	if *(*unsafe.Pointer)(ptr) == nil {
 		// Create new instance
+		if !r.startItem("decode pointer", d.uncovered) {
+			return
+		}
 		newPtr := d.typ.UnsafeNew()
 		d.decoder.Decode(newPtr, r)
 		*(*unsafe.Pointer)(ptr) = newPtr

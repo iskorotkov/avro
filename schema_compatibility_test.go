@@ -1,6 +1,7 @@
 package avro_test
 
 import (
+	"fmt"
 	"math/big"
 	"strconv"
 	"testing"
@@ -1071,4 +1072,48 @@ func TestSchemaCompatibility_ResolveFillsDefaultsAsTheFieldAllows(t *testing.T) 
 	require.Len(t, got, rows)
 	text := "unknown"
 	assert.Equal(t, row{Text: &text, Address: address{City: "unknown city"}}, got[rows-1])
+}
+
+func TestSchemaCompatibility_ResolvedSchemasKeepTheirOwnDecoders(t *testing.T) {
+	defer ConfigTeardown()
+
+	parse := func(schema string) avro.Schema {
+		parsed, err := avro.ParseWithCache(schema, "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return parsed
+	}
+	writer := parse(`{"type":"record","name":"R","fields":[{"name":"a","type":"int"},{"name":"x","type":"int"}]}`)
+	type row struct {
+		A int `avro:"a"`
+		X int `avro:"x"`
+	}
+	tests := []struct {
+		name   string
+		reader string
+		want   row
+	}{
+		{name: "without x", reader: `{"type":"record","name":"R","fields":[{"name":"a","type":"int"}]}`, want: row{A: 1}},
+		{name: "with x", reader: `{"type":"record","name":"R","fields":[{"name":"a","type":"int"},{"name":"x","type":"int"}]}`, want: row{A: 1, X: 2}},
+		{name: "x under another name", reader: `{"type":"record","name":"R","fields":[{"name":"a","type":"int"},{"name":"y","type":"int","aliases":["x"]}]}`, want: row{A: 1, X: 2}},
+	}
+
+	for _, wrap := range []string{`%s`, `{"type":"array","items":%s}`} {
+		for _, test := range tests {
+			t.Run(test.name+" in "+wrap, func(t *testing.T) {
+				if wrap != `%s` {
+					schema, err := avro.NewSchemaCompatibility().Resolve(parse(fmt.Sprintf(wrap, test.reader)), avro.NewArraySchema(writer))
+					require.NoError(t, err)
+					var got []row
+					require.NoError(t, avro.Unmarshal(schema, []byte{0x02, 0x02, 0x04, 0x00}, &got))
+					assert.Equal(t, []row{test.want}, got)
+					return
+				}
+				schema, err := avro.NewSchemaCompatibility().Resolve(parse(test.reader), writer)
+				require.NoError(t, err)
+				var got row
+				require.NoError(t, avro.Unmarshal(schema, []byte{0x02, 0x04}, &got))
+				assert.Equal(t, test.want, got)
+			})
+		}
+	}
 }

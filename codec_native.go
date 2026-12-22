@@ -704,7 +704,8 @@ func (c *bytesDecimalCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	if r.Error != nil {
 		return
 	}
-	(*big.Rat)(ptr).Set(ratFromBytes(b, c.scale))
+	// A new value is assigned, since a copy of the old one shares its memory.
+	*(*big.Rat)(ptr) = *ratFromBytes(b, c.scale)
 }
 
 func ratFromBytes(b []byte, scale int) *big.Rat {
@@ -719,13 +720,14 @@ var powersOfTen [maxDecimalPrecision + 1]atomic.Pointer[big.Int]
 
 // powerOfTen returns ten to the power n, which the caller must not change.
 func powerOfTen(n int) *big.Int {
-	if n < len(powersOfTen) {
+	cached := n >= 0 && n < len(powersOfTen)
+	if cached {
 		if power := powersOfTen[n].Load(); power != nil {
 			return power
 		}
 	}
 	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
-	if n < len(powersOfTen) {
+	if cached {
 		powersOfTen[n].Store(power)
 	}
 	return power

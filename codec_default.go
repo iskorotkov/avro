@@ -75,17 +75,14 @@ func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 }
 
 // defaultCost returns how many values decoding def into typ builds each time. A null, or a plain scalar or string
-// field, is filled in place, sharing the bytes of a string, so it builds nothing, and a pointer to one only the value
-// it points to. The strings of any other target share their bytes too, except those a text unmarshaler may copy, so
-// there each byte counts.
+// field, is filled in place, sharing the bytes of a string, so it builds nothing. The strings of any other target share
+// their bytes too, except those a text unmarshaler may copy, so there each byte counts.
 func defaultCost(def any, typ reflect2.Type) int {
 	switch {
 	case typ.Kind() == reflect.Interface:
 		return defaultValues(def, true)
 	case def == nil, isPlainScalar(typ):
 		return 0
-	case typ.Kind() == reflect.Pointer && isPlainScalar(typ.(*reflect2.UnsafePtrType).Elem()):
-		return 1
 	case typ.Implements(textUnmarshalerType) || reflect2.PtrTo(typ).Implements(textUnmarshalerType):
 		return defaultValues(def, false)
 	default:

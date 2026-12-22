@@ -7,6 +7,8 @@ import (
 	"math"
 	"math/bits"
 	"slices"
+
+	"github.com/modern-go/reflect2"
 )
 
 const (
@@ -32,8 +34,8 @@ const (
 	// bytesPerEmptyItemValue is how much memory of an array item that takes no bytes counts as one value.
 	bytesPerEmptyItemValue = 16
 
-	// maxItemBytesPerInputByte is how much memory of an array item each byte of input it takes backs. The rest counts
-	// as values without input, and is allocated as the items are decoded.
+	// maxItemBytesPerInputByte is how much memory of the Go value that holds an array item, a map value or what a
+	// pointer points to each byte of input it takes backs. The rest counts as values without input.
 	maxItemBytesPerInputByte = 2048
 
 	// maxRecursiveFields is how many fields of a record that can contain itself are allocated before they are decoded,
@@ -213,6 +215,13 @@ func (r *Reader) allowBlock(op string, n, minWireSize int) bool {
 	return true
 }
 
+// uncoveredMemory returns the memory of a value of typ that the least input a value of schema takes does not back,
+// counted as values without input.
+func uncoveredMemory(schema Schema, typ reflect2.Type) int {
+	size := int(typ.Type1().Size())
+	return max(0, size-saturatingMul(minWireSize(schema), maxItemBytesPerInputByte)) / bytesPerEmptyItemValue
+}
+
 // owe reserves the input an allowed block of n items takes, at least minWireSize bytes each, and returns how much of it
 // each item gives back as it starts.
 func (r *Reader) owe(n, minWireSize int) int {
@@ -274,10 +283,10 @@ func (r *Reader) offset() int {
 	return r.loaded + r.head
 }
 
-// allocItems returns how many of the left items of an allowed block to allocate in one step. A count checked against
-// the remaining input is backed by it, unless the items take no bytes or far more memory than their bytes, as the same input filled with the smallest valid items would be, so all of them
-// are allocated at once. Any other count grows by at most chunk items as they are decoded, and by fewer the deeper
-// the block nests, so blocks that hold one another cannot each allocate a whole chunk.
+// allocItems returns how many of the left items of an allowed block to allocate in one step: all of them when the
+// input they take at least backs their memory and their count was checked against it. Any other count grows by at most
+// chunk items as they are decoded, and by fewer the deeper the block nests, so blocks that hold one another cannot
+// each allocate a whole chunk.
 func (r *Reader) allocItems(left, chunk int, backed bool) int {
 	if backed && r.remainingInput() >= 0 {
 		return left
