@@ -14,8 +14,11 @@ type efaceDecoder struct {
 	dec    ValDecoder
 }
 
-func newEfaceDecoder(d *decoderContext, schema Schema) *efaceDecoder {
-	typ, _ := genericReceiver(schema)
+func newEfaceDecoder(d *decoderContext, schema Schema) ValDecoder {
+	typ, err := genericReceiver(schema)
+	if err != nil {
+		return &errorDecoder{err: err}
+	}
 	dec := decoderOfType(d, schema, typ)
 
 	return &efaceDecoder{

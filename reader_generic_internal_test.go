@@ -23,4 +23,12 @@ func TestByteArrayType_LimitsLongTypes(t *testing.T) {
 	_, err = byteArrayType(unknown)
 	require.Error(t, err)
 	assert.EqualValues(t, maxByteArrayTypes, byteArrayTypeCount.Load())
+
+	schema, err := NewFixedSchema("F", "", unknown, nil)
+	require.NoError(t, err)
+	require.Error(t, Unmarshal(schema, make([]byte, unknown), new(any)))
+	r := NewReader(nil, 0).Reset(make([]byte, unknown))
+	r.ReadNext(schema)
+	require.Error(t, r.Error)
+	require.NoError(t, Unmarshal(schema, make([]byte, unknown), new([unknown]byte)))
 }
