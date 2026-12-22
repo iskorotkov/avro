@@ -11,9 +11,10 @@ permissions:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     env:
       GO_VERSION: "1.26"
-      FUZZTIME: "5m"
+      FUZZTIME: "25m"
 
     strategy:
       fail-fast: false
