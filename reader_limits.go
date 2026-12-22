@@ -88,6 +88,8 @@ type readerLimits struct {
 	withoutInput int
 	// repeated counts those of them that items taking no bytes built, which a count of a few bytes repeats.
 	repeated int
+	// memory counts those of them that stand for memory.
+	memory int
 	// owed is the least input the items still to be decoded in the open blocks take. It is tracked only when the input
 	// length is known, so nested blocks cannot each claim the same bytes.
 	owed int
@@ -121,13 +123,13 @@ func (r *Reader) beginValue() {
 		carried := r.limits.withoutInput
 		if read := min(start-r.limits.start, math.MaxInt/valuesPerInputByte); read > 0 {
 			if r.ownDecoders != nil {
-				carried -= valuesPerFileItem
+				carried -= min(valuesPerFileItem, carried-r.limits.memory)
 			} else {
 				carried = r.limits.repeated
 			}
 			carried = max(0, carried-read*valuesPerInputByte)
 		}
-		r.limits = readerLimits{start: start, withoutInput: carried, repeated: carried}
+		r.limits = readerLimits{start: start, withoutInput: carried, repeated: carried, memory: carried}
 	}
 	r.limits.open++
 }
@@ -229,7 +231,14 @@ func (r *Reader) newValue(typ reflect2.Type) unsafe.Pointer {
 // chargeMemory counts size bytes of memory that decoding takes toward the values without input, wherever they are
 // allocated, so that input of few bytes cannot fill large Go types without end.
 func (r *Reader) chargeMemory(size int) bool {
-	return size < bytesPerMemoryValue || r.chargeValues("allocate value", size/bytesPerMemoryValue)
+	if size < bytesPerMemoryValue {
+		return true
+	}
+	if !r.chargeValues("allocate value", size/bytesPerMemoryValue) {
+		return false
+	}
+	r.limits.memory += size / bytesPerMemoryValue
+	return true
 }
 
 // owe reserves the input an allowed block of n items takes, at least minWireSize bytes each, and returns how much of it
@@ -268,7 +277,7 @@ func (r *Reader) startBlockItem(op string, item itemShape) bool {
 	if !r.startItem(op, item.valuesWithoutInput) || !r.chargeMemory(item.memory) {
 		return false
 	}
-	if item.minWireSize == 0 && !r.limits.helper {
+	if item.minWireSize == 0 {
 		r.limits.repeated = saturatingAdd(r.limits.repeated, item.valuesWithoutInput)
 	}
 	return true
@@ -284,7 +293,7 @@ func (r *Reader) shareLimits(rr *Reader, fn func()) {
 	rr.limits.owed = 0
 	rr.limits.start = rr.offset() - (r.offset() - r.limits.start)
 	defer func() {
-		saved.withoutInput = rr.limits.withoutInput
+		saved.withoutInput, saved.memory = rr.limits.withoutInput, rr.limits.memory
 		saved.sliceElem, saved.mapElem = rr.limits.sliceElem, rr.limits.mapElem
 		r.limits = saved
 		rr.limits = readerLimits{}

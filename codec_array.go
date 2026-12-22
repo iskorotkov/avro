@@ -83,7 +83,7 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		owed := r.owe(l, d.item.minWireSize)
 		for end := size + l; size < end; {
 			next := size + r.allocItems(end-size, d.chunk, d.backed)
-			sliceType.UnsafeGrow(ptr, next)
+			growSlice(sliceType, ptr, next)
 			for ; size < next; size++ {
 				r.limits.owed -= owed
 				d.decoder.Decode(sliceType.UnsafeGetIndex(ptr, size), r)
@@ -102,6 +102,23 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
 		r.addErrorContext(d.typ.String())
 	}
+}
+
+// maxDoubledSlice is the memory up to which a slice of items over bytesPerMemoryValue doubles as it grows.
+const maxDoubledSlice = 1 << 20
+
+// growSlice makes the slice at ptr n items long. A slice of large items that takes much memory gets little to spare,
+// since only its items count toward the limits.
+func growSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n int) {
+	size, spare := int(typ.Elem().Type1().Size()), typ.UnsafeCap(ptr)
+	if size < bytesPerMemoryValue || n <= spare || spare*size < maxDoubledSlice {
+		typ.UnsafeGrow(ptr, n)
+		return
+	}
+	slice := reflect.NewAt(typ.Type1(), ptr).Elem()
+	grown := reflect.MakeSlice(typ.Type1(), n, max(n, spare+spare/4))
+	reflect.Copy(grown, slice)
+	slice.Set(grown)
 }
 
 // emptySlice makes the slice at ptr empty but not nil, keeping the capacity it has.

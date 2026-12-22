@@ -37,9 +37,9 @@ decoder, err := avro.NewDecoder(schema, untrustedReader)
 
 1. **MaxByteSliceSize**: Controls the maximum size of individual `bytes` or `string` values. Default: 1 MiB. Set to -1 to disable (not recommended for untrusted input).
 
-2. **MaxSliceAllocSize**: Controls the total number of array elements in one decoded value, summed over all arrays it contains (including skipped fields and field defaults). Default: unlimited. Set this to a reasonable value based on your expected data size.
+2. **MaxSliceAllocSize**: Controls the total number of array elements in one decoded value, summed over all arrays it contains (including skipped fields, except blocks that give their size in bytes and are skipped whole, and field defaults). Default: unlimited. Set this to a reasonable value based on your expected data size.
 
-3. **MaxMapAllocSize**: Controls the total number of map entries in one decoded value, summed over all maps it contains (including skipped fields and field defaults). Default: unlimited. Set this to a reasonable value based on your expected data size.
+3. **MaxMapAllocSize**: Controls the total number of map entries in one decoded value, summed over all maps it contains (including skipped fields, except blocks that give their size in bytes and are skipped whole, and field defaults). Default: unlimited. Set this to a reasonable value based on your expected data size.
 
 4. **MaxDepth**: Controls how many values of recursive record types (records that can contain themselves, such as linked lists or trees) may nest inside each other. Every ten arrays, maps, unions or other records between two such values count as one more level, because they take stack too. Default: 10000. Zero selects the default; a negative value disables the limit, which lets deep or hostile input exhaust the stack and crash the process. Deeper data fails to decode, and cyclic Go values fail to encode. Non-recursive schemas are not affected because their nesting is fixed by the schema.
 

@@ -159,7 +159,11 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 			}
 			keyObj := valueAt(d.keyType, keyPtr)
 			if reflect2.IsNil(keyObj) {
-				ptrType := d.keyType.(*reflect2.UnsafePtrType)
+				ptrType, ok := d.keyType.(*reflect2.UnsafePtrType)
+				if !ok {
+					r.ReportError("decode map key", "cannot decode into nil "+d.keyType.String())
+					return
+				}
 				newPtr := r.newValue(ptrType.Elem())
 				if newPtr == nil {
 					return
@@ -169,7 +173,7 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 			}
 			unmarshaler := keyObj.(encoding.TextUnmarshaler)
 			key := r.ReadBytes()
-			if r.Error != nil {
+			if r.Error != nil || !r.chargeMemory(len(key)) {
 				return
 			}
 			if err := unmarshaler.UnmarshalText(key); err != nil {

@@ -47,7 +47,11 @@ type textMarshalerCodec struct {
 func (c textMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	obj := valueAt(c.typ, ptr)
 	if reflect2.IsNil(obj) {
-		ptrType := c.typ.(*reflect2.UnsafePtrType)
+		ptrType, ok := c.typ.(*reflect2.UnsafePtrType)
+		if !ok {
+			r.ReportError("decode text", "cannot decode into nil "+c.typ.String())
+			return
+		}
 		newPtr := r.newValue(ptrType.Elem())
 		if newPtr == nil {
 			return

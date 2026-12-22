@@ -2,6 +2,7 @@ package avro_test
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -598,6 +599,40 @@ func TestDecoder_LargeValuesCountTheirMemory(t *testing.T) {
 	t.Run("map keys", func(t *testing.T) {
 		check(t, `{"type":"map","values":"null"}`, []byte{0x00}, func() any { return new(map[*largeText]any) })
 	})
+}
+
+func TestDecoder_LargeItemsGetLittleToSpare(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"}]}}`)
+	const items = 1100
+
+	var got []largeRecord
+	require.NoError(t, avro.Unmarshal(schema, append(append(avro.EncodeIntToBytes(items), bytes.Repeat([]byte{0x01}, items)...), 0x00), &got))
+
+	require.Len(t, got, items)
+	assert.Less(t, cap(got), items*4/3)
+	for _, item := range got {
+		require.True(t, item.OK)
+	}
+}
+
+func TestDecoder_TextIntoNilInterfaceIsUnsupported(t *testing.T) {
+	defer ConfigTeardown()
+
+	for _, test := range []struct {
+		schema string
+		data   []byte
+		v      any
+	}{
+		{schema: `{"type":"array","items":"string"}`, data: []byte{0x02, 0x00, 0x00}, v: new([]encoding.TextUnmarshaler)},
+		{schema: `{"type":"array","items":{"type":"enum","name":"E","symbols":["a"]}}`, data: []byte{0x02, 0x00, 0x00}, v: new([]encoding.TextUnmarshaler)},
+		{schema: `{"type":"map","values":"null"}`, data: []byte{0x02, 0x00, 0x00}, v: new(map[encoding.TextUnmarshaler]any)},
+	} {
+		require.NotPanics(t, func() {
+			assert.ErrorContains(t, avro.Unmarshal(avro.MustParse(test.schema), test.data, test.v), "cannot decode into nil")
+		})
+	}
 }
 
 func TestDecoder_BytesAllowForValuesOnce(t *testing.T) {

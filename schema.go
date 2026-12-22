@@ -918,6 +918,9 @@ type EnumSchema struct {
 	// encodedSymbols is the symbols of the encoded value.
 	// It's only used in the context of write-read schema resolution.
 	encodedSymbols []string
+
+	// resolvedSymbols holds, for each encoded symbol, the one it decodes to, or none.
+	resolvedSymbols lazy[[]string]
 }
 
 // NewEnumSchema creates a new enum schema instance.
@@ -996,21 +999,30 @@ func (s *EnumSchema) Symbol(i int) (string, bool) {
 	symbols := s.symbols
 	if resolv {
 		// A different set of symbols is encoded.
-		symbols = s.encodedSymbols
+		symbols = s.resolvedSymbols.get(s.resolveSymbols)
 	}
 
 	if i < 0 || i >= len(symbols) {
 		return "", false
 	}
-
 	symbol := symbols[i]
-	if resolv && !hasSymbol(s.symbols, symbol) {
-		if !s.HasDefault() {
-			return "", false
-		}
-		return s.Default(), true
+	return symbol, symbol != ""
+}
+
+func (s *EnumSchema) resolveSymbols() []string {
+	known := make(map[string]bool, len(s.symbols))
+	for _, symbol := range s.symbols {
+		known[symbol] = true
 	}
-	return symbol, true
+	resolved := make([]string, len(s.encodedSymbols))
+	for i, symbol := range s.encodedSymbols {
+		if known[symbol] {
+			resolved[i] = symbol
+		} else {
+			resolved[i] = s.Default()
+		}
+	}
+	return resolved
 }
 
 // Default returns the default of an enum or an empty string.

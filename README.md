@@ -274,7 +274,7 @@ When processing untrusted Avro data, it is important to configure protection aga
 
 Independently of these options, array and map counts must fit in the remaining input when it is known (byte slices, `bytes.Reader`, `bytes.Buffer`, `strings.Reader`), with other readers allocation grows in chunks as items are decoded, and a fixed value must fit in the remaining input before it is allocated.
 
-`MaxSliceAllocSize`, `MaxMapAllocSize` and `MaxValuesWithoutInput` are budgets per decoded value: all arrays (or maps) inside one value, including skipped fields and field defaults, share them, and the budget is reset for the next value, except that values without input keep counting over successive values that take no bytes, for array items that take no bytes, and in an OCF file beyond 512 for each value.
+`MaxSliceAllocSize`, `MaxMapAllocSize` and `MaxValuesWithoutInput` are budgets per decoded value: all arrays (or maps) inside one value, including field defaults and skipped fields that are not skipped by their size in bytes, share them, and the budget is reset for the next value, except that values without input keep counting over successive values that take no bytes, for array items that take no bytes, and in an OCF file beyond 512 for each value.
 
 For comprehensive security considerations and configuration requirements, please refer to [SECURITY.md](SECURITY.md).
 

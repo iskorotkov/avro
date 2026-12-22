@@ -1,6 +1,7 @@
 package avro
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,4 +70,31 @@ func mustNewUnion(t *testing.T, types ...Schema) *UnionSchema {
 	u, err := NewUnionSchema(types)
 	require.NoError(t, err)
 	return u
+}
+
+func TestCacheFingerprint_TellsApartWhatFingerprintLeavesOut(t *testing.T) {
+	const schema = `{"type":"record","name":"R","fields":[
+		{"name":"p","type":{"type":"record","name":"P","fields":[{"name":"a","type":"int"%s}]}},
+		{"name":"q","type":{"type":"record","name":"Q","fields":[{"name":"a","type":"int"%s}]}},
+		{"name":"e","type":{"type":"enum","name":"E","symbols":["A","B"]%s}}]}`
+	variants := [][3]string{
+		{"", "", ""},
+		{`,"default":1`, "", ""},
+		{"", `,"default":1`, ""},
+		{"", `,"default":2`, ""},
+		{`,"aliases":["b"]`, "", ""},
+		{"", `,"aliases":["b"]`, ""},
+		{"", "", `,"default":"A"`},
+		{"", "", `,"default":"B"`},
+	}
+
+	seen := map[[32]byte][3]string{}
+	for _, v := range variants {
+		parsed, err := ParseWithCache(fmt.Sprintf(schema, v[0], v[1], v[2]), "", &SchemaCache{})
+		require.NoError(t, err)
+
+		fingerprint := parsed.CacheFingerprint()
+		assert.NotContains(t, seen, fingerprint)
+		seen[fingerprint] = v
+	}
 }

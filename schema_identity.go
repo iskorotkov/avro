@@ -28,7 +28,7 @@ func appendIdentity(identity []byte, schema Schema, seen map[NamedSchema]struct{
 	case *RecordSchema:
 		for _, field := range s.Fields() {
 			if field.hasDef || field.action != "" || len(field.aliases) > 0 {
-				identity = fmt.Appendf(identity, "%q%q%q%t%#v;", field.name, field.action, field.aliases, field.hasDef, field.def)
+				identity = fmt.Appendf(identity, "%q%q%q%q%t%#v;", s.full, field.name, field.action, field.aliases, field.hasDef, field.def)
 			}
 		}
 	case *EnumSchema:
