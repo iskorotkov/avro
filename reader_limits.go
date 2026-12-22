@@ -231,11 +231,12 @@ func (r *Reader) newValue(typ reflect2.Type) unsafe.Pointer {
 // allocated, so that input of few bytes cannot fill large Go types without end.
 func (r *Reader) chargeMemory(size int) bool {
 	size = saturatingAdd(size, r.limits.memoryRest)
-	r.limits.memoryRest = size % bytesPerMemoryValue
-	values := size / bytesPerMemoryValue
-	if values == 0 {
+	if size < bytesPerMemoryValue {
+		r.limits.memoryRest = size
 		return true
 	}
+	r.limits.memoryRest = size % bytesPerMemoryValue
+	values := size / bytesPerMemoryValue
 	if !r.chargeValues("allocate value", values) {
 		return false
 	}
@@ -261,7 +262,9 @@ func (r *Reader) startItem(op string, values int) bool {
 }
 
 func (r *Reader) chargeValues(op string, values int) bool {
-	if values > r.valuesLeft() {
+	// The bytes read matter only beyond the limit itself.
+	limit := r.cfg.getMaxValuesWithoutInput()
+	if (values > limit || r.limits.withoutInput > limit-values) && values > r.valuesLeft() {
 		r.reportErr(op, ErrMaxValuesWithoutInput)
 		return false
 	}
