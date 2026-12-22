@@ -85,8 +85,10 @@ func valueSize(v any) int {
 	const lengthSize = 5
 
 	switch v := v.(type) {
-	case nil, bool:
+	case nil:
 		return 1
+	case bool:
+		return 2
 	case string:
 		return lengthSize + len(v)
 	case int:

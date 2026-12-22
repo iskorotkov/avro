@@ -1919,6 +1919,24 @@ func TestNewEncoder_DefaultsOfAppendedFile(t *testing.T) {
 	}
 }
 
+func TestNewEncoder_CountsBranchesOfAppendedDefaults(t *testing.T) {
+	def := strings.TrimSuffix(strings.Repeat("true,", 4000), ",")
+	existing := &bytes.Buffer{}
+	enc, err := ocf.NewEncoder(`{"type":"record","name":"R","fields":[{"name":"b","type":{"type":"array","items":["boolean","null"]},"default":[`+def+`]}]}`,
+		existing, ocf.WithSchemaMarshaler(ocf.FullSchemaMarshaler))
+	require.NoError(t, err)
+	require.NoError(t, enc.Close())
+	path := filepath.Join(t.TempDir(), "file.avro")
+	require.NoError(t, os.WriteFile(path, existing.Bytes(), 0o600))
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+
+	_, err = ocf.NewEncoder(`"long"`, file)
+
+	assert.ErrorContains(t, err, "cannot append: field defaults")
+}
+
 func TestNewEncoderWithSchema_AppendsWithoutSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file.avro")
 	require.NoError(t, os.WriteFile(path, fileOf(t, `"boolean"`, 1, ocf.Null, []byte{0x01}).Bytes(), 0o600))
