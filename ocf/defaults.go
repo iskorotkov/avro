@@ -1,27 +1,31 @@
 package ocf
 
 import (
+	"encoding/binary"
 	"fmt"
 	"reflect"
 
 	"github.com/iskorotkov/avro/v2"
 )
 
-// maxAppendedDefaults is how many bytes the defaults of an existing file may take when the program appends to it with a
-// schema whose own defaults take fewer. The encoder writes the default of every field a value lacks, so the file decides
-// how much each appended value costs.
-const maxAppendedDefaults = 16 << 10
+// maxAppendedDefaults is how many bytes the field defaults of an existing file may take when the program appends to it
+// with a schema that differs. The encoder writes them into every record that lacks the fields, so the file decides how
+// much each of them costs.
+const maxAppendedDefaults = 4 << 10
 
-// checkAppendedDefaults returns an error when the defaults of the schema a file brings are too large to append with.
-func checkAppendedDefaults(file, own avro.Schema) error {
-	size := defaultsSize(file, map[avro.Schema]struct{}{})
-	if size <= maxAppendedDefaults || size <= defaultsSize(own, map[avro.Schema]struct{}{}) {
-		return nil
+// appendedSchema returns the schema to append values to an existing file with. It is that of the program when both write
+// the same bytes, since a file may lack the defaults of its fields, and otherwise that of the file.
+func appendedSchema(file, own avro.Schema) (avro.Schema, error) {
+	if file.Fingerprint() == own.Fingerprint() {
+		return own, nil
 	}
-	return fmt.Errorf("cannot append: defaults in the schema of the file take %d bytes, more than %d", size, maxAppendedDefaults)
+	if size := defaultsSize(file, map[avro.Schema]struct{}{}); size > maxAppendedDefaults {
+		return nil, fmt.Errorf("cannot append: field defaults in the schema of the file take %d bytes, more than %d", size, maxAppendedDefaults)
+	}
+	return file, nil
 }
 
-// defaultsSize returns about how many bytes the field defaults of a schema take when each is written once.
+// defaultsSize returns how many bytes the field defaults of a schema take at most when each is written once.
 func defaultsSize(schema avro.Schema, seen map[avro.Schema]struct{}) int {
 	if _, ok := seen[schema]; ok {
 		return 0
@@ -51,24 +55,42 @@ func defaultsSize(schema avro.Schema, seen map[avro.Schema]struct{}) int {
 	return size
 }
 
+// valueSize returns how many bytes a default takes at most, with the index of a union branch and the length of a text or
+// list counted for each.
 func valueSize(v any) int {
-	size := 1
+	const lengthSize = 5
+
 	switch v := v.(type) {
-	case nil:
+	case nil, bool:
+		return 1
 	case string:
-		size += len(v)
+		return lengthSize + len(v)
+	case int:
+		return longSize(int64(v))
+	case int64:
+		return longSize(v)
+	case float32, float64:
+		return 9
 	case []any:
+		size := lengthSize
 		for _, item := range v {
 			size += valueSize(item)
 		}
+		return size
 	case map[string]any:
+		size := lengthSize
 		for key, item := range v {
-			size += len(key) + valueSize(item)
+			size += lengthSize + len(key) + valueSize(item)
 		}
+		return size
 	default:
 		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-			size += rv.Len()
+			return lengthSize + rv.Len()
 		}
+		return binary.MaxVarintLen64
 	}
-	return size
+}
+
+func longSize(v int64) int {
+	return 1 + len(binary.AppendVarint(make([]byte, 0, binary.MaxVarintLen64), v))
 }

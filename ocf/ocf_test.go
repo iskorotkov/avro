@@ -1863,42 +1863,75 @@ func TestNewDecoder_KeepsTypesOfFilesApart(t *testing.T) {
 	assert.NotNil(t, cache.Get(name))
 }
 
-func TestNewEncoder_LimitsDefaultsOfAppendedFile(t *testing.T) {
+func TestNewEncoder_DefaultsOfAppendedFile(t *testing.T) {
 	schema := func(size int) string {
 		return `{"type":"record","name":"R","fields":[{"name":"a","type":"long"},{"name":"b","type":{"type":"array","items":"string"},"default":["` + strings.Repeat("x", size) + `"]}]}`
 	}
 	tests := []struct {
-		name    string
-		file    string
-		own     string
-		wantErr bool
+		name      string
+		marshaler func(avro.Schema) ([]byte, error)
+		size      int
+		own       string
+		wantErr   bool
 	}{
-		{name: "small defaults", file: schema(100), own: `"long"`},
-		{name: "large defaults", file: schema(20_000), own: `"long"`, wantErr: true},
-		{name: "large defaults of both", file: schema(20_000), own: schema(20_000)},
+		{name: "small defaults of the file", marshaler: ocf.FullSchemaMarshaler, size: 100, own: `"long"`},
+		{name: "large defaults of the file", marshaler: ocf.FullSchemaMarshaler, size: 5000, own: `"long"`, wantErr: true},
+		{name: "large defaults of the program", marshaler: ocf.FullSchemaMarshaler, size: 5000, own: schema(5000)},
+		{name: "defaults the file lacks", marshaler: ocf.DefaultSchemaMarshaler, size: 100, own: schema(100)},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "file.avro")
-			var existing bytes.Buffer
-			first, err := ocf.NewEncoder(test.file, &existing, ocf.WithSchemaMarshaler(ocf.FullSchemaMarshaler), ocf.WithEncoderSchemaCache(&avro.SchemaCache{}))
+			existing := &bytes.Buffer{}
+			enc, err := ocf.NewEncoder(schema(test.size), existing, ocf.WithSchemaMarshaler(test.marshaler))
 			require.NoError(t, err)
-			require.NoError(t, first.Close())
+			require.NoError(t, enc.Encode(map[string]any{"a": int64(1)}))
+			require.NoError(t, enc.Close())
 			require.NoError(t, os.WriteFile(path, existing.Bytes(), 0o600))
 			file, err := os.OpenFile(path, os.O_RDWR, 0)
 			require.NoError(t, err)
 			defer func() { _ = file.Close() }()
 
-			enc, err := ocf.NewEncoder(test.own, file, ocf.WithEncoderSchemaCache(&avro.SchemaCache{}))
+			enc, err = ocf.NewEncoder(test.own, file)
 			if test.wantErr {
-				require.ErrorContains(t, err, "cannot append: defaults")
+				require.ErrorContains(t, err, "cannot append: field defaults")
 				return
 			}
 			require.NoError(t, err)
-			require.NoError(t, enc.Encode(map[string]any{"a": int64(1)}))
+			require.NoError(t, enc.Encode(map[string]any{"a": int64(2)}))
 			require.NoError(t, enc.Close())
+
+			_, err = file.Seek(0, io.SeekStart)
+			require.NoError(t, err)
+			dec, err := ocf.NewDecoder(file)
+			require.NoError(t, err)
+			for want := int64(1); want <= 2; want++ {
+				var got map[string]any
+				require.True(t, dec.HasNext())
+				require.NoError(t, dec.Decode(&got))
+				assert.Equal(t, map[string]any{"a": want, "b": []any{strings.Repeat("x", test.size)}}, got)
+			}
+			assert.False(t, dec.HasNext())
+			assert.NoError(t, dec.Error())
 		})
+	}
+}
+
+func TestNewEncoder_RefusesFileCutInsideBlock(t *testing.T) {
+	const rows = 100
+	whole := fileOf(t, `"boolean"`, rows, ocf.Null, make([]byte, rows)).Bytes()
+	header := len(whole) - 2 - 2 - rows - 16
+	for cut := header + 1; cut < len(whole); cut++ {
+		path := filepath.Join(t.TempDir(), "file.avro")
+		require.NoError(t, os.WriteFile(path, whole[:cut], 0o600))
+		file, err := os.OpenFile(path, os.O_RDWR, 0)
+		require.NoError(t, err)
+
+		_, err = ocf.NewEncoder(`"boolean"`, file)
+
+		assert.Error(t, err, "cut at %d of %d", cut, len(whole))
+		require.NoError(t, file.Close())
 	}
 }
 
