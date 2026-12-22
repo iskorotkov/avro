@@ -44,10 +44,31 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 
 ## How to migrate from hamba/avro?
 
-You have 2 options:
+Rewrite the imports in your Go files from hamba/avro to this library:
 
-1. Use `replace` directive in `go.mod` and replace hamba/avro with this library. Only 1 file needs to be changed.
-2. Replace hamba/avro with iskorotkov/avro in `go.mod`, then rewrite imports in all Go files from hamba/avro to iskorotkov/avro. A lot of files must be updated, but it is a cleaner approach and can be automated with bash script or LLM.
+```sh
+grep -rl --include='*.go' 'github.com/hamba/avro/v2' . | xargs perl -pi -e 's#github\.com/hamba/avro/v2#github.com/iskorotkov/avro/v2#g'
+go get github.com/iskorotkov/avro/v2@latest
+go mod tidy
+```
+
+<details>
+<summary>Fallback: <code>replace</code> directive, when a dependency you cannot change imports hamba/avro</summary>
+
+Add a `replace` directive to your `go.mod`, and require this library at a different version than the replacement:
+
+```
+require github.com/iskorotkov/avro/v2 v2.35.0 // indirect
+
+replace github.com/hamba/avro/v2 => github.com/iskorotkov/avro/v2 v2.35.1
+```
+
+It has limits:
+
+- It works for the root `avro` package only. The `ocf`, `soe`, `registry` and `gen` packages import the root package by this library's path, so code that uses them through a replacement does not compile.
+- The `require` line is needed because `go mod tidy` also loads the tests of the root package, which import this library by its own path. Without it, or when both versions are the same, `go mod tidy` fails with "used for two different module paths".
+
+</details>
 
 ## Overview
 
