@@ -158,6 +158,27 @@ func TestEncoder_RecordDefaults(t *testing.T) {
 	}
 }
 
+func TestEncoder_NilWhereSchemaHasNoNull(t *testing.T) {
+	defer ConfigTeardown()
+
+	tests := []struct {
+		name   string
+		schema string
+		v      any
+	}{
+		{name: "bytes decimal", schema: `{"type":"bytes","logicalType":"decimal","precision":4,"scale":2}`, v: map[string]*big.Rat{"k": nil}},
+		{name: "fixed decimal", schema: `{"type":"fixed","name":"F","size":8,"logicalType":"decimal","precision":4,"scale":2}`, v: map[string]*big.Rat{"k": nil}},
+		{name: "union branch", schema: `["null",{"type":"record","name":"R","fields":[]}]`, v: map[string]any{"k": map[string]any{"R": nil}}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := avro.Marshal(avro.MustParse(`{"type":"map","values":`+test.schema+`}`), test.v)
+			assert.ErrorContains(t, err, "cannot encode nil")
+		})
+	}
+}
+
 func TestEncoder_DecimalNeedsBytesAndRat(t *testing.T) {
 	defer ConfigTeardown()
 

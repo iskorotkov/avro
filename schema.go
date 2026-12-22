@@ -597,7 +597,8 @@ type RecordSchema struct {
 	fields  []*Field
 	doc     string
 
-	facts lazy[recordFacts]
+	facts          lazy[recordFacts]
+	fieldsIdentity lazy[[]byte]
 }
 
 // NewRecordSchema creates a new record schema instance.
@@ -754,11 +755,11 @@ func NewField(name string, typ Schema, opts ...SchemaOption) (*Field, error) {
 		opt(&cfg)
 	}
 
-	if err := validateName(name); err != nil {
-		return nil, err
-	}
-	for _, a := range cfg.aliases {
-		if err := validateName(a); err != nil {
+	for _, n := range append([]string{name}, cfg.aliases...) {
+		if len(n) > maxNameLength {
+			return nil, fmt.Errorf("avro: field name is longer than %d bytes", maxNameLength)
+		}
+		if err := validateName(n); err != nil {
 			return nil, err
 		}
 	}

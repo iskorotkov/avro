@@ -217,6 +217,11 @@ func (e *mapUnionEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 		return
 	}
 
+	if val == nil {
+		w.Error = fmt.Errorf("avro: cannot encode nil as union type %s", name)
+		return
+	}
+
 	elemType := reflect2.TypeOf(val)
 	elemPtr := reflect2.PtrOf(val)
 

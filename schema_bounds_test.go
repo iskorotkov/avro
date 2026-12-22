@@ -116,6 +116,8 @@ func TestParse_LimitsNameLength(t *testing.T) {
 		{name: "longer name", schema: `{"type":"fixed","size":1,"name":"` + name(1025) + `"}`, wantErr: "name is longer than 1024 bytes"},
 		{name: "longer with its namespace", schema: `{"type":"fixed","size":1,"name":"nn","namespace":"` + name(1022) + `"}`, wantErr: "name is longer than 1024 bytes"},
 		{name: "longer alias", schema: `{"type":"fixed","size":1,"name":"n","aliases":["` + name(1025) + `"]}`, wantErr: "alias is longer than 1024 bytes"},
+		{name: "longer field name", schema: `{"type":"record","name":"n","fields":[{"name":"` + name(1025) + `","type":"int"}]}`, wantErr: "field name is longer than 1024 bytes"},
+		{name: "longer field alias", schema: `{"type":"record","name":"n","fields":[{"name":"f","type":"int","aliases":["` + name(1025) + `"]}]}`, wantErr: "field name is longer than 1024 bytes"},
 	}
 
 	for _, test := range tests {

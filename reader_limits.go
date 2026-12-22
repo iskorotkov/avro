@@ -27,6 +27,8 @@ const (
 	// valuesPerFileItem is how many values without input each value of a container file builds free of its budget,
 	// so a file may have any number of rows with columns of nulls.
 	valuesPerFileItem = 512
+	// memoryPerFileItem is how many of those may count memory of Go values.
+	memoryPerFileItem = 32
 
 	// valuesPerEmptyItem is how many values each value of an array item that takes no bytes counts as, since a count
 	// of a few bytes repeats it.
@@ -128,7 +130,7 @@ func (r *Reader) beginValue() {
 			}
 			carried = max(0, carried-read*valuesPerInputByte)
 		}
-		r.limits = readerLimits{start: start, withoutInput: carried, repeated: carried, memory: carried}
+		r.limits = readerLimits{start: start, withoutInput: carried, repeated: carried, memory: carried - memoryPerFileItem}
 	}
 	r.limits.open++
 }

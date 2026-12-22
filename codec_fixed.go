@@ -2,6 +2,7 @@ package avro
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -143,6 +144,10 @@ func (c *fixedDecimalCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 
 func (c *fixedDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	r := *(**big.Rat)(ptr)
+	if r == nil {
+		w.Error = errors.New("avro: cannot encode nil pointer")
+		return
+	}
 	i := (&big.Int{}).Mul(r.Num(), powerOfTen(c.scale))
 	i = i.Div(i, r.Denom())
 

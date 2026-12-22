@@ -1814,6 +1814,26 @@ func TestDecoder_ValuesWithoutInputShareOneBudget(t *testing.T) {
 	}
 }
 
+func TestDecoder_RowsBehindPointersDoNotAddUp(t *testing.T) {
+	type wide struct {
+		I   int32 `avro:"i"`
+		Pad [8 << 10]byte
+	}
+	const rows = 1000
+	dec, err := ocf.NewDecoder(fileOf(t, `{"type":"record","name":"R","fields":[{"name":"i","type":"int"}]}`, rows, ocf.Null, make([]byte, rows)),
+		ocf.WithDecoderConfig(avro.Config{MaxValuesWithoutInput: 600}.Freeze()))
+	require.NoError(t, err)
+
+	got := 0
+	for dec.HasNext() {
+		var row *wide
+		require.NoError(t, dec.Decode(&row))
+		got++
+	}
+
+	assert.Equal(t, rows, got)
+}
+
 func TestDecoder_StopsAfterFailedValue(t *testing.T) {
 	dec, err := ocf.NewDecoder(fileOf(t, `"boolean"`, 3, ocf.Null, []byte{0x01, 0x05, 0x01}))
 	require.NoError(t, err)

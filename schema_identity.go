@@ -1,6 +1,9 @@
 package avro
 
-import "fmt"
+import (
+	"crypto/sha256"
+	"fmt"
+)
 
 // identityBeyondFingerprint returns what sets codecs of schemas with one fingerprint apart: the fingerprints of named
 // schemas the schema references but does not define, and what a fingerprint leaves out of its fields, enums and numbers:
@@ -26,11 +29,7 @@ func appendIdentity(identity []byte, schema Schema, seen map[NamedSchema]struct{
 	}
 	switch s := schema.(type) {
 	case *RecordSchema:
-		for _, field := range s.Fields() {
-			if field.hasDef || field.action != "" || len(field.aliases) > 0 {
-				identity = fmt.Appendf(identity, "%q%q%q%q%t%#v;", s.full, field.name, field.action, field.aliases, field.hasDef, field.def)
-			}
-		}
+		identity = append(identity, s.fieldsIdentity.get(func() []byte { return identityOfFields(s) })...)
 	case *EnumSchema:
 		if s.def != "" || len(s.encodedSymbols) > 0 {
 			identity = fmt.Appendf(identity, "%q%q%q;", s.full, s.def, s.encodedSymbols)
@@ -44,4 +43,20 @@ func appendIdentity(identity []byte, schema Schema, seen map[NamedSchema]struct{
 		identity = appendIdentity(identity, child, seen)
 	}
 	return identity
+}
+
+// identityOfFields returns the hash of what a fingerprint leaves out of the fields of s, apart from their types, or nil
+// when it leaves out nothing.
+func identityOfFields(s *RecordSchema) []byte {
+	var identity []byte
+	for _, field := range s.Fields() {
+		if field.hasDef || field.action != "" || len(field.aliases) > 0 {
+			identity = fmt.Appendf(identity, "%q%q%q%q%t%#v;", s.full, field.name, field.action, field.aliases, field.hasDef, field.def)
+		}
+	}
+	if identity == nil {
+		return nil
+	}
+	hash := sha256.Sum256(identity)
+	return hash[:]
 }
