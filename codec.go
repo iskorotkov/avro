@@ -125,17 +125,25 @@ func chargeOnStart(op string, item itemShape, dec ValDecoder) ValDecoder {
 	if item.valuesWithoutInput == 0 && item.memory < bytesPerMemoryValue {
 		return dec
 	}
-	return &startItemDecoder{op: op, item: item, decoder: dec}
+	plain := item.minWireSize > 0 && item.memory == 0
+	return &startItemDecoder{op: op, item: item, plain: plain, decoder: dec}
 }
 
 // startItemDecoder charges the values that take no bytes an item builds before decoding it.
 type startItemDecoder struct {
-	op      string
-	item    itemShape
+	op   string
+	item itemShape
+	// plain items count nothing but their values, which most often is far from the limit.
+	plain   bool
 	decoder ValDecoder
 }
 
 func (d *startItemDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if d.plain && !r.limits.helper && d.item.valuesWithoutInput <= r.cfg.getMaxValuesWithoutInput()-r.limits.withoutInput {
+		r.limits.withoutInput += d.item.valuesWithoutInput
+		d.decoder.Decode(ptr, r)
+		return
+	}
 	if r.startBlockItem(d.op, d.item) {
 		d.decoder.Decode(ptr, r)
 	}
