@@ -957,8 +957,8 @@ func TestDefaultCost(t *testing.T) {
 		{name: "string decoded generically shares its bytes", def: "abc", typ: reflect2.TypeOf((*any)(nil)).(reflect2.PtrType).Elem(), want: 1},
 		{name: "bytes are copied", def: []byte("abc"), typ: reflect2.TypeOf([]byte(nil)), want: 4},
 		{name: "fixed values are copied", def: [3]byte{1, 2, 3}, typ: reflect2.TypeOf((*any)(nil)).(reflect2.PtrType).Elem(), want: 4},
-		{name: "array into a slice", def: []any{"a", []byte("bc")}, typ: reflect2.TypeOf([]any(nil)), want: 6},
-		{name: "map keys and strings copied into a map", def: map[string]any{"key": "bc"}, typ: reflect2.TypeOf(map[string]string(nil)), want: 7},
+		{name: "array into a slice", def: []any{"a", []byte("bc")}, typ: reflect2.TypeOf([]any(nil)), want: 5},
+		{name: "map shares keys and strings", def: map[string]any{"key": "bc"}, typ: reflect2.TypeOf(map[string]string(nil)), want: 2},
 		{name: "map decoded generically shares keys and strings", def: map[string]any{"key": "bc", "other": nil}, typ: reflect2.TypeOf((*any)(nil)).(reflect2.PtrType).Elem(), want: 3},
 	}
 	for _, test := range tests {

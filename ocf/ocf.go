@@ -478,7 +478,12 @@ func newEncoder(schema avro.Schema, w io.Writer, cfg encoderConfig) (*Encoder, e
 
 		if info.Size() > 0 {
 			reader := avro.NewReader(file, 0, avro.WithReaderConfig(cfg.EncodingConfig))
-			h, err := readHeader(reader, &avro.SchemaCache{}, cfg.CodecOptions)
+			cache := cfg.SchemaCache
+			if cache == avro.DefaultSchemaCache {
+				// The types the file defines stay out of the schemas that the rest of the program parses.
+				cache = &avro.SchemaCache{}
+			}
+			h, err := readHeader(reader, cache, cfg.CodecOptions)
 			if err != nil {
 				return nil, err
 			}

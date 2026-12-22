@@ -6,7 +6,7 @@ import "sync/atomic"
 // Concurrent first uses of get may compute it more than once and keep any one result,
 // so every computation must give a value that is correct to keep.
 type lazy[T any] struct {
-	v atomic.Value
+	v atomic.Pointer[T]
 }
 
 func (l *lazy[T]) get(compute func() T) T {
@@ -19,12 +19,15 @@ func (l *lazy[T]) get(compute func() T) T {
 }
 
 func (l *lazy[T]) load() (T, bool) {
-	v, ok := l.v.Load().(T)
-	return v, ok
+	if v := l.v.Load(); v != nil {
+		return *v, true
+	}
+	var none T
+	return none, false
 }
 
 func (l *lazy[T]) store(v T) {
-	l.v.Store(v)
+	l.v.Store(&v)
 }
 
 // itemShape describes a value an array or map holds, so its block count can be checked before the items

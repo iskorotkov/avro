@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"math/bits"
+	"slices"
 )
 
 const (
@@ -30,6 +31,10 @@ const (
 
 	// bytesPerEmptyItemValue is how much memory of an array item that takes no bytes counts as one value.
 	bytesPerEmptyItemValue = 16
+
+	// maxItemBytesPerInputByte is how much memory of an array item each byte of input it takes backs. The rest counts
+	// as values without input, and is allocated as the items are decoded.
+	maxItemBytesPerInputByte = 2048
 
 	// maxRecursiveFields is how many fields of a record that can contain itself are allocated before they are decoded,
 	// since the first of them may hold the record again.
@@ -59,6 +64,12 @@ var (
 	// errBlockCountExceedsInput is reported when an array or map block count cannot fit in the remaining input.
 	errBlockCountExceedsInput = fmt.Errorf("block count exceeds remaining input: %w", io.ErrUnexpectedEOF)
 )
+
+// isLimitError reports whether err is that of a limit of `Config`.
+func isLimitError(err error) bool {
+	return slices.ContainsFunc([]error{ErrMaxDepth, ErrMaxSliceAllocSize, ErrMaxMapAllocSize, ErrMaxByteSliceSize, ErrMaxValuesWithoutInput},
+		func(limit error) bool { return errors.Is(err, limit) })
+}
 
 // readerLimits tracks the resources consumed by the outermost value currently being decoded.
 type readerLimits struct {
@@ -264,11 +275,11 @@ func (r *Reader) offset() int {
 }
 
 // allocItems returns how many of the left items of an allowed block to allocate in one step. A count checked against
-// the remaining input is backed by it, as the same input filled with the smallest valid items would be, so all of them
+// the remaining input is backed by it, unless the items take no bytes or far more memory than their bytes, as the same input filled with the smallest valid items would be, so all of them
 // are allocated at once. Any other count grows by at most chunk items as they are decoded, and by fewer the deeper
 // the block nests, so blocks that hold one another cannot each allocate a whole chunk.
-func (r *Reader) allocItems(left, chunk, minWireSize int) int {
-	if minWireSize > 0 && r.remainingInput() >= 0 {
+func (r *Reader) allocItems(left, chunk int, backed bool) int {
+	if backed && r.remainingInput() >= 0 {
 		return left
 	}
 	return min(left, max(1, chunk/(r.limits.nest.depth+1)))

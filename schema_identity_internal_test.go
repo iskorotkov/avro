@@ -42,7 +42,7 @@ func TestExternalRefsIdentity(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, externalRefsIdentity(tt.schema))
+			assert.Equal(t, tt.want, identityBeyondFingerprint(tt.schema))
 		})
 	}
 }
@@ -51,7 +51,7 @@ func TestExternalRefsIdentity_RecursiveRecord(t *testing.T) {
 	schema, err := Parse(`{"type":"record","name":"N","fields":[{"name":"next","type":["null","N"]}]}`)
 	require.NoError(t, err)
 
-	assert.Empty(t, externalRefsIdentity(schema))
+	assert.Empty(t, identityBeyondFingerprint(schema))
 	assert.Equal(t, schema.Fingerprint(), schema.CacheFingerprint())
 }
 

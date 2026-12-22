@@ -217,14 +217,9 @@ func encoderOfStruct(e *encoderContext, rec *RecordSchema, typ reflect2.Type) Va
 				continue
 			}
 
-			if field.Type().Type() == Union && field.Type().(*UnionSchema).Nullable() {
-				defaultType := reflect2.TypeOf(&def)
-				fields = append(fields, &structFieldEncoder{
-					defaultPtr: reflect2.PtrOf(&def),
-					encoder:    encoderOfNullableUnion(e, field.Type(), defaultType),
-				})
-				continue
-			}
+			// A null default is that of a union whose first branch is null.
+			fields = append(fields, &structFieldEncoder{encoder: firstBranchEncoder{}})
+			continue
 		}
 
 		defaultType := reflect2.TypeOf(def)
@@ -238,6 +233,13 @@ func encoderOfStruct(e *encoderContext, rec *RecordSchema, typ reflect2.Type) Va
 		})
 	}
 	return &structEncoder{typ: typ, fields: fields}
+}
+
+// firstBranchEncoder chooses the first branch of a union and writes no value.
+type firstBranchEncoder struct{}
+
+func (firstBranchEncoder) Encode(_ unsafe.Pointer, w *Writer) {
+	w.WriteInt(0)
 }
 
 type structFieldEncoder struct {

@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -1834,6 +1835,23 @@ func TestNewDecoder_KeepsTypesOfFilesApart(t *testing.T) {
 	_, err = ocf.NewDecoder(bytes.NewReader(defines), ocf.WithDecoderSchemaCache(cache))
 	require.NoError(t, err)
 	assert.NotNil(t, cache.Get(name))
+}
+
+func TestNewEncoder_KeepsTypesOfAppendedFileApart(t *testing.T) {
+	const name = "KeepsTypesOfAppendedFileApart"
+	file, err := os.Create(filepath.Join(t.TempDir(), "file.avro"))
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+	_, err = file.Write(fileOf(t, `{"type":"fixed","name":"`+name+`","size":3}`, 1, ocf.Null, []byte("abc")).Bytes())
+	require.NoError(t, err)
+
+	for _, cache := range []*avro.SchemaCache{avro.DefaultSchemaCache, {}} {
+		_, err = file.Seek(0, io.SeekStart)
+		require.NoError(t, err)
+		_, err = ocf.NewEncoder(`"int"`, file, ocf.WithEncoderSchemaCache(cache))
+		require.NoError(t, err)
+		assert.Equal(t, cache == avro.DefaultSchemaCache, cache.Get(name) == nil)
+	}
 }
 
 func TestDecoder_SnappySizeMustFitItsInput(t *testing.T) {

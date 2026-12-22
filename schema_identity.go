@@ -1,11 +1,14 @@
 package avro
 
-// externalRefsIdentity returns fingerprints of named schemas the schema references but does not define.
-func externalRefsIdentity(schema Schema) []byte {
-	return appendExternalRefs(nil, schema, map[NamedSchema]struct{}{})
+import "fmt"
+
+// identityBeyondFingerprint returns what sets codecs of schemas with one fingerprint apart: the fingerprints of named
+// schemas the schema references but does not define, and the defaults of its fields.
+func identityBeyondFingerprint(schema Schema) []byte {
+	return appendIdentity(nil, schema, map[NamedSchema]struct{}{})
 }
 
-func appendExternalRefs(identity []byte, schema Schema, seen map[NamedSchema]struct{}) []byte {
+func appendIdentity(identity []byte, schema Schema, seen map[NamedSchema]struct{}) []byte {
 	ref, isRef := schema.(*RefSchema)
 	if isRef {
 		schema = ref.Schema()
@@ -20,8 +23,15 @@ func appendExternalRefs(identity []byte, schema Schema, seen map[NamedSchema]str
 		fp := schema.Fingerprint()
 		identity = append(identity, fp[:]...)
 	}
+	if rec, ok := schema.(*RecordSchema); ok {
+		for _, field := range rec.Fields() {
+			if field.hasDef {
+				identity = fmt.Appendf(identity, "%q=%#v;", field.name, field.def)
+			}
+		}
+	}
 	for _, child := range schemaChildren(schema) {
-		identity = appendExternalRefs(identity, child, seen)
+		identity = appendIdentity(identity, child, seen)
 	}
 	return identity
 }

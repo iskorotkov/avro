@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"reflect"
 	"strconv"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -310,7 +311,7 @@ func createEncoderOfNative(schema *PrimitiveSchema, typ reflect2.Type) ValEncode
 			return &timestampMicrosCodec{local: true}
 		case isTime && st == Long && lt == LocalTimestampNanos:
 			return &timestampNanosCodec{local: true}
-		case typ.Type1().ConvertibleTo(ratType) && st != Bytes || lt == Decimal:
+		case typ.Type1().ConvertibleTo(ratType) && st == Bytes && lt == Decimal:
 			ls := getLogicalSchema(schema)
 			dec := ls.(*DecimalLogicalSchema)
 			return &bytesDecimalCodec{prec: dec.Precision(), scale: dec.Scale()}
@@ -711,14 +712,28 @@ func ratFromBytes(b []byte, scale int) *big.Rat {
 	if len(b) > 0 && b[0]&0x80 > 0 {
 		num.Sub(num, new(big.Int).Lsh(one, uint(len(b))*8))
 	}
-	denom := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)
-	return new(big.Rat).SetFrac(num, denom)
+	return new(big.Rat).SetFrac(num, powerOfTen(scale))
+}
+
+var powersOfTen [maxDecimalPrecision + 1]atomic.Pointer[big.Int]
+
+// powerOfTen returns ten to the power n, which the caller must not change.
+func powerOfTen(n int) *big.Int {
+	if n < len(powersOfTen) {
+		if power := powersOfTen[n].Load(); power != nil {
+			return power
+		}
+	}
+	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
+	if n < len(powersOfTen) {
+		powersOfTen[n].Store(power)
+	}
+	return power
 }
 
 func (c *bytesDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	r := (*big.Rat)(ptr)
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.scale)), nil)
-	i := (&big.Int{}).Mul(r.Num(), scale)
+	i := (&big.Int{}).Mul(r.Num(), powerOfTen(c.scale))
 	i = i.Div(i, r.Denom())
 
 	if numDigits, ok := checkDecimalPrecision(i, c.prec); !ok {
@@ -764,8 +779,7 @@ func (c *bytesDecimalPtrCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 
 func (c *bytesDecimalPtrCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	r := *(**big.Rat)(ptr)
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.scale)), nil)
-	i := (&big.Int{}).Mul(r.Num(), scale)
+	i := (&big.Int{}).Mul(r.Num(), powerOfTen(c.scale))
 	i = i.Div(i, r.Denom())
 
 	if numDigits, ok := checkDecimalPrecision(i, c.prec); !ok {

@@ -58,7 +58,7 @@ type defaultDecoder struct {
 
 // Decode implements ValDecoder.
 // The default is decoded from its own bytes as part of the value being decoded, so it counts toward its limits;
-// its errors are reported on r. What it builds without input is charged once, here, so the helper reader charges none.
+// a limit it exceeds is reported on r, and one that its field rejects leaves the field as it is. What it builds without input is charged once, here, so the helper reader charges none.
 // Its strings share the encoded default, which is never written, so a long string default costs nothing to repeat.
 func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	if !r.startItem("decode default", d.values) {
@@ -69,15 +69,15 @@ func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	rr.immutable = true
 
 	r.shareLimits(rr, func() { d.decoder.Decode(ptr, rr) })
-	if rr.Error != nil {
+	if isLimitError(rr.Error) {
 		r.reportErr("decode default", rr.Error)
 	}
 }
 
 // defaultCost returns how many values decoding def into typ builds each time. A null, or a plain scalar or string
 // field, is filled in place, sharing the bytes of a string, so it builds nothing, and a pointer to one only the value
-// it points to. Decoded generically, strings share
-// their bytes too. Any other target, such as a container or text unmarshaler, may copy them, so each byte counts.
+// it points to. The strings of any other target share their bytes too, except those a text unmarshaler may copy, so
+// there each byte counts.
 func defaultCost(def any, typ reflect2.Type) int {
 	switch {
 	case typ.Kind() == reflect.Interface:
@@ -86,8 +86,10 @@ func defaultCost(def any, typ reflect2.Type) int {
 		return 0
 	case typ.Kind() == reflect.Pointer && isPlainScalar(typ.(*reflect2.UnsafePtrType).Elem()):
 		return 1
-	default:
+	case typ.Implements(textUnmarshalerType) || reflect2.PtrTo(typ).Implements(textUnmarshalerType):
 		return defaultValues(def, false)
+	default:
+		return defaultValues(def, true)
 	}
 }
 

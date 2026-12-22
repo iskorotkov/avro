@@ -32,6 +32,9 @@ func (d *efaceDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	pObj := (*any)(ptr)
 
 	defer func() {
+		if r.Error != nil {
+			return
+		}
 		obj, err := r.cfg.typeConverters.DecodeTypeConvert(*pObj, d.schema)
 		if err != nil && !errors.Is(err, errNoTypeConverter) {
 			r.Error = err

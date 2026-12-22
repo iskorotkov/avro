@@ -38,6 +38,10 @@ func TestParse_LimitsWhatDefaultsHold(t *testing.T) {
 		inner := numbered(width, `{"name":"v%d","type":"int","default":1}`)
 		return `{"name":"f","type":{"type":"record","name":"W","fields":[` + inner + `]}},` + numbered(uses, `{"name":"f%d","type":"W","default":{}}`)
 	}
+	longDefault := func(length, uses int) string {
+		return `{"name":"f","type":{"type":"array","items":{"type":"record","name":"L","fields":[{"name":"s","type":"string","default":"` +
+			strings.Repeat("s", length) + `"}]}},"default":[{}` + strings.Repeat(`,{}`, uses-1) + `]}`
+	}
 	symbols := func(n, items int) string {
 		def := strings.TrimSuffix(strings.Repeat(`"s0",`, items), ",")
 		return `{"name":"f","type":{"type":"array","items":{"type":"enum","name":"E","symbols":[` + numbered(n, `"s%d"`) + `]}},"default":[` + def + `]}`
@@ -59,6 +63,9 @@ func TestParse_LimitsWhatDefaultsHold(t *testing.T) {
 		{name: "wide record filled in by a few fields", field: wide(100, 100)},
 		{name: "many items looked up in many symbols", field: symbols(16_000, 500), wantErr: "more than 250000 values"},
 		{name: "a few items looked up in many symbols", field: symbols(1000, 50)},
+		{name: "long default filled in many times", field: longDefault(100_000, 1000), wantErr: "more than 250000 values"},
+		{name: "long default filled in a few times", field: longDefault(100_000, 10)},
+		{name: "many short defaults of a small fixed", field: `{"name":"f","type":{"type":"array","items":{"type":"fixed","name":"F","size":4096}},"default":["a"` + strings.Repeat(`,"a"`, 1000) + `]}`, wantErr: "more than 250000 values"},
 		{name: "short default of a small fixed", field: fixed(4096, "a")},
 		{name: "short default of a large fixed", field: fixed(4097, "a"), wantErr: "invalid default"},
 		{name: "whole default of a large fixed", field: fixed(4097, strings.Repeat("a", 4097))},
@@ -188,4 +195,11 @@ func TestSchema_StringIsCanonicalAndLinear(t *testing.T) {
 			assert.Less(t, allocated, uint64(20*len(got)))
 		})
 	}
+}
+
+func TestParse_IgnoresDecimalOfNoBytes(t *testing.T) {
+	schema, err := parseAlone(`{"type":"fixed","name":"F","size":0,"logicalType":"decimal","precision":1000,"scale":1000}`)
+
+	require.NoError(t, err)
+	assert.Nil(t, schema.(*avro.FixedSchema).Logical())
 }

@@ -1044,23 +1044,31 @@ func TestSchemaCompatibility_ResolveFillsDefaultsAsTheFieldAllows(t *testing.T) 
 	}
 	writer := parse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"a","type":"boolean"}]}}`)
 	reader := parse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"a","type":"boolean"},
-		{"name":"null","type":["null","string"],"default":null},{"name":"text","type":["string","null"],"default":"unknown"}]}}`)
+		{"name":"null","type":["null","string"],"default":null},{"name":"text","type":["string","null"],"default":"unknown"},
+		{"name":"time","type":"string","default":""},
+		{"name":"address","type":{"type":"record","name":"A","fields":[{"name":"city","type":"string","default":"unknown city"}]},"default":{}}]}}`)
 	schema, err := avro.NewSchemaCompatibility().Resolve(reader, writer)
 	require.NoError(t, err)
 
-	// The plain string cannot hold the null, so it keeps its value. The texts take more bytes than the limit allows
-	// values, but share those of the default.
+	// The plain string cannot hold the null, nor the time an empty text, so they keep their values. The texts take more
+	// bytes than the limit allows values, but share those of the defaults.
+	type address struct {
+		City string `avro:"city"`
+	}
 	type row struct {
 		A    bool    `avro:"a"`
 		Null string  `avro:"null"`
 		Text *string `avro:"text"`
+
+		Time    time.Time `avro:"time"`
+		Address address   `avro:"address"`
 	}
 	const rows = 200
 	data := append(append(avro.EncodeIntToBytes(rows), make([]byte, rows)...), 0x00)
 	var got []row
-	require.NoError(t, avro.Config{MaxValuesWithoutInput: 10}.Freeze().Unmarshal(schema, data, &got))
+	require.NoError(t, avro.Config{MaxValuesWithoutInput: 300}.Freeze().Unmarshal(schema, data, &got))
 
 	require.Len(t, got, rows)
 	text := "unknown"
-	assert.Equal(t, row{Text: &text}, got[rows-1])
+	assert.Equal(t, row{Text: &text, Address: address{City: "unknown city"}}, got[rows-1])
 }

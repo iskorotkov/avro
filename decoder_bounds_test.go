@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math/big"
 	"strings"
 	"sync"
@@ -227,6 +228,19 @@ func TestDecoder_RepeatedEmptyItemsAddUpOverValues(t *testing.T) {
 	assert.ErrorIs(t, dec.Decode(new(any)), avro.ErrMaxValuesWithoutInput)
 }
 
+func TestDecoder_BytesPayForRepeatedEmptyItems(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Each value holds 40 nulls, which count 640 times, and 200 bytes, which allow 800 of them.
+	schema := avro.MustParse(`{"type":"record","name":"R","fields":[{"name":"n","type":{"type":"array","items":"null"}},{"name":"b","type":{"type":"fixed","name":"F","size":200}}]}`)
+	value := append([]byte{0x50, 0x00}, make([]byte, 200)...)
+	dec := avro.Config{MaxValuesWithoutInput: 1000}.Freeze().NewDecoder(schema, bytes.NewReader(bytes.Repeat(value, 100)))
+
+	for range 100 {
+		require.NoError(t, dec.Decode(new(any)))
+	}
+}
+
 func TestDecoder_NullColumnsDoNotAddUpOverValues(t *testing.T) {
 	defer ConfigTeardown()
 
@@ -313,6 +327,27 @@ func TestDecoder_EmptyValueReplacesReusedValue(t *testing.T) {
 			want:   &[]map[string]int{},
 		},
 		{
+			name:   "null in a union held as a converter",
+			schema: `["null","int"]`,
+			data:   []byte{0x00},
+			reused: new(&UnionRecord{Int: new(1)}),
+			want:   new(*UnionRecord),
+		},
+		{
+			name:   "null in a union held as a converter by value",
+			schema: `["null","int"]`,
+			data:   []byte{0x00},
+			reused: &UnionRecord{Int: new(1)},
+			want:   &UnionRecord{},
+		},
+		{
+			name:   "another branch of a union held as a map",
+			schema: `["null","int","string"]`,
+			data:   []byte{0x02, 0x04},
+			reused: &map[string]any{"string": "a"},
+			want:   &map[string]any{"int": 2},
+		},
+		{
 			name:   "null in a union held as a map",
 			schema: `["null","int","string"]`,
 			data:   []byte{0x00},
@@ -362,6 +397,69 @@ func TestDecoder_UnionOfRegisteredPointers(t *testing.T) {
 	}
 }
 
+func TestDecoder_ConvertersSeeOnlyWholeValues(t *testing.T) {
+	defer ConfigTeardown()
+
+	api := avro.Config{}.Freeze()
+	api.RegisterTypeConverters(
+		avro.TypeConversionFuncs{AvroType: avro.String, DecoderTypeConversion: func(in any, _ avro.Schema) (any, error) { return in.(string), nil }},
+		avro.TypeConversionFuncs{AvroType: avro.Union, DecoderTypeConversion: func(in any, _ avro.Schema) (any, error) { return in.(map[string]any)["string"].(string), nil }},
+	)
+
+	for _, test := range []struct {
+		schema string
+		data   []byte
+		v      any
+	}{
+		{schema: `"string"`, data: []byte{0x04, 'a'}, v: new(any)},
+		{schema: `["int","string"]`, data: []byte{0x02, 0x04, 'a'}, v: new(any)},
+		{schema: `["int","string"]`, data: []byte{0x02, 0x04, 'a'}, v: new(*UnionRecord)},
+	} {
+		require.NotPanics(t, func() {
+			assert.ErrorIs(t, api.Unmarshal(avro.MustParse(test.schema), test.data, test.v), io.ErrUnexpectedEOF)
+		})
+	}
+}
+
+func TestDecoder_UnionConvertedToTheTypeOfItsField(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(`["null","int"]`)
+
+	tests := []struct {
+		name    string
+		convert func(int) any
+		want    int
+		wantErr string
+	}{
+		{name: "value", convert: func(i int) any { return i * 2 }, want: 14},
+		{name: "pointer", convert: func(i int) any { return &i }, want: 7},
+		{name: "another type", convert: func(int) any { return "seven" }, wantErr: "type converter returned string for int"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			api := avro.Config{}.Freeze()
+			api.RegisterTypeConverters(avro.TypeConversionFuncs{
+				AvroType:              avro.Union,
+				DecoderTypeConversion: func(in any, _ avro.Schema) (any, error) { return test.convert(in.(int)), nil },
+			})
+
+			var got *int
+			for range 2 {
+				err := api.Unmarshal(schema, []byte{0x02, 0x0E}, &got)
+				if test.wantErr != "" {
+					require.ErrorContains(t, err, test.wantErr)
+					require.Nil(t, got)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, test.want, *got)
+			}
+		})
+	}
+}
+
 func TestDecoder_UnionIntoPlainStructIsUnsupported(t *testing.T) {
 	defer ConfigTeardown()
 
@@ -393,6 +491,55 @@ func TestDecoder_UnionIntoPlainStructIsUnsupported(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 	}
+}
+
+func TestDecoder_UnionIntoMapOfOtherInterfaceIsUnsupported(t *testing.T) {
+	defer ConfigTeardown()
+
+	var got map[string]fmt.Stringer
+	err := avro.Unmarshal(avro.MustParse(`["null","int","string"]`), []byte{0x02, 0x02}, &got)
+
+	assert.ErrorContains(t, err, "unsupported for Avro union")
+	assert.Empty(t, got)
+}
+
+func TestDecoder_UnionOfRegisteredStructOfOnePointer(t *testing.T) {
+	defer ConfigTeardown()
+
+	type single struct {
+		A *int `avro:"a"`
+		_ struct{}
+	}
+	avro.Register("single", single{})
+	schema := avro.MustParse(`["null","int",{"type":"record","name":"single","fields":[{"name":"a","type":["null","int"]}]}]`)
+
+	var got any
+	require.NoError(t, avro.Unmarshal(schema, []byte{0x04, 0x02, 0x0E}, &got))
+
+	require.IsType(t, single{}, got)
+	assert.Equal(t, 7, *got.(single).A)
+}
+
+func TestDecoder_LargeItemsOfFewBytesCountTheirMemory(t *testing.T) {
+	defer ConfigTeardown()
+
+	type wide struct {
+		OK   bool `avro:"ok"`
+		Rest [1 << 14]byte
+	}
+	schema := avro.MustParse(`{"type":"array","items":{"type":"record","name":"R","fields":[{"name":"ok","type":"boolean"}]}}`)
+	data := func(items int) []byte {
+		return append(append(avro.EncodeIntToBytes(items), make([]byte, items)...), 0x00)
+	}
+
+	var got []wide
+	require.NoError(t, avro.Unmarshal(schema, data(500), &got))
+	assert.Len(t, got, 500)
+
+	allocated := allocatedBytes(func() {
+		assert.ErrorIs(t, avro.Unmarshal(schema, data(100_000), new([]wide)), avro.ErrMaxValuesWithoutInput)
+	})
+	assert.Less(t, allocated, uint64(100<<20))
 }
 
 func TestDecoder_DecimalHeldByValue(t *testing.T) {

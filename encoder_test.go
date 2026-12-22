@@ -3,8 +3,10 @@ package avro_test
 import (
 	"bytes"
 	"errors"
+	"math/big"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/stretchr/testify/assert"
@@ -134,6 +136,45 @@ func TestMarshal_StopsAtTheFirstError(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
+func TestEncoder_RecordDefaults(t *testing.T) {
+	defer ConfigTeardown()
+
+	withDefault := func(def string) avro.Schema {
+		schema, err := avro.ParseWithCache(`{"type":"record","name":"R","fields":[{"name":"f","type":["null","int","string"],"default":null},
+			{"name":"s","type":"string","default":"`+def+`"}]}`, "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return schema
+	}
+
+	// Schemas that differ only in a default share a fingerprint, but not an encoder.
+	for _, def := range []string{"a", "b"} {
+		data, err := avro.Marshal(withDefault(def), struct{}{})
+		require.NoError(t, err)
+		assert.Equal(t, append([]byte{0x00, 0x02}, def...), data)
+	}
+}
+
+func TestEncoder_DecimalNeedsBytesAndRat(t *testing.T) {
+	defer ConfigTeardown()
+
+	const decimal = `{"type":"bytes","logicalType":"decimal","precision":4,"scale":2}`
+	tests := []struct {
+		name   string
+		schema string
+		v      any
+	}{
+		{name: "time as a decimal", schema: decimal, v: time.Unix(1, 0)},
+		{name: "rat as a string", schema: `"string"`, v: *big.NewRat(1, 2)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := avro.Marshal(avro.MustParse(test.schema), test.v)
+			assert.ErrorContains(t, err, "is unsupported for Avro")
 		})
 	}
 }

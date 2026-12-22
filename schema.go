@@ -361,15 +361,15 @@ func (i *cacheFingerprinter) CacheFingerprint(schema Schema, fn func() []byte) [
 	}
 
 	fp := schema.Fingerprint()
-	refs := externalRefsIdentity(schema)
-	if i.writerFingerprint == nil && len(refs) == 0 {
+	identity := identityBeyondFingerprint(schema)
+	if i.writerFingerprint == nil && len(identity) == 0 {
 		i.cache.Store(fp)
 		return fp
 	}
 
 	h := sha256.New()
 	_, _ = h.Write(fp[:])
-	_, _ = h.Write(refs)
+	_, _ = h.Write(identity)
 	if i.writerFingerprint != nil {
 		_, _ = h.Write(i.writerFingerprint[:])
 		if fn != nil {
@@ -1648,6 +1648,9 @@ func validateName(name string) error {
 // defaults, which can double the values at each level of nesting.
 const maxDefaultValues = 250_000
 
+// bytesPerDefaultValue is how many bytes of a default count as one value.
+const bytesPerDefaultValue = 16
+
 // symbolsPerDefaultValue is how many symbols of an enum count as one value of a default that is looked up in them.
 const symbolsPerDefaultValue = 16
 
@@ -1692,7 +1695,8 @@ func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
 		d.values += len(symbols) / symbolsPerDefaultValue
 		return def, slices.Contains(symbols, v)
 	case String:
-		if _, ok := def.(string); ok {
+		if v, ok := def.(string); ok {
+			d.values += len(v) / bytesPerDefaultValue
 			return def, true
 		}
 	case Bytes, Fixed:
@@ -1700,13 +1704,14 @@ func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
 		// where Unicode code points 0-255 are mapped to unsigned 8-bit byte values 0-255.
 		if str, ok := def.(string); ok {
 			if b, ok := isValidDefaultBytes(str); ok {
+				d.values += len(b) / bytesPerDefaultValue
 				if schema.Type() == Fixed {
 					size := schema.(*FixedSchema).Size()
 					if len(b) != size {
 						if size > maxPaddedDefaultSize {
 							return nil, false
 						}
-						d.values += size / bytesPerEmptyItemValue
+						d.values += size / bytesPerDefaultValue
 					}
 					array, err := byteSliceToArray(b, size)
 					return array, err == nil
@@ -1775,6 +1780,7 @@ func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
 		values := schema.(*MapSchema).Values()
 		valid := make(map[string]any, len(m))
 		for k, v := range m {
+			d.values += len(k) / bytesPerDefaultValue
 			if valid[k], ok = d.validate(values, v); !ok {
 				return nil, false
 			}

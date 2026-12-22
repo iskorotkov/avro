@@ -516,7 +516,7 @@ func parseFixedLogicalType(size int, lt string, props map[string]any) LogicalSch
 	switch {
 	case ltyp == Duration && size == 12:
 		return NewPrimitiveLogicalSchema(Duration)
-	case ltyp == Decimal:
+	case ltyp == Decimal && size > 0:
 		return parseDecimalLogicalType(size, props)
 	}
 

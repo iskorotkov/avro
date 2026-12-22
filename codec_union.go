@@ -20,11 +20,17 @@ type UnionConverter interface {
 	ToAny() (any, error)
 }
 
+// isMapOfAny reports whether typ is a map of strings to values of any type.
+func isMapOfAny(typ reflect2.Type) bool {
+	mapType := typ.(reflect2.MapType)
+	_, isAny := mapType.Elem().(*reflect2.UnsafeEFaceType)
+	return isAny && mapType.Key().Kind() == reflect.String
+}
+
 func createDecoderOfUnion(d *decoderContext, schema *UnionSchema, typ reflect2.Type) ValDecoder {
 	switch typ.Kind() {
 	case reflect.Map:
-		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
-			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
+		if !isMapOfAny(typ) {
 			break
 		}
 		return decoderOfMapUnion(d, schema, typ)
@@ -82,8 +88,7 @@ func (d *unionConverterValueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 func createEncoderOfUnion(e *encoderContext, schema *UnionSchema, typ reflect2.Type) ValEncoder {
 	switch typ.Kind() {
 	case reflect.Map:
-		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
-			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
+		if !isMapOfAny(typ) {
 			break
 		}
 		return encoderOfMapUnion(e, schema, typ)
@@ -147,6 +152,8 @@ func (d *mapUnionDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	if d.mapType.UnsafeIsNil(ptr) {
 		d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(1))
+	} else {
+		clear(*(*map[string]any)(ptr))
 	}
 
 	key := schemaTypeName(resSchema)
@@ -265,31 +272,24 @@ func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	if r.cfg.typeConverters.HasAny() {
 		defer func() {
-			if !d.isPtr {
-				obj := d.typ.UnsafeIndirect(ptr)
-				obj, err := r.cfg.typeConverters.DecodeTypeConvert(obj, d.schema)
-				if errors.Is(err, errNoTypeConverter) {
-					return
-				}
-				if err != nil {
-					r.Error = err
-				}
-				if obj == nil {
-					d.clear(ptr)
-					return
-				}
-				d.typ.UnsafeSet(ptr, reflect2.PtrOf(obj))
+			if r.Error != nil {
 				return
 			}
-			obj := d.typ.UnsafeIndirect(*(*unsafe.Pointer)(ptr))
-			obj, err := r.cfg.typeConverters.DecodeTypeConvert(obj, d.schema)
+			value := ptr
+			if d.isPtr {
+				value = *(*unsafe.Pointer)(ptr)
+			}
+			obj, err := r.cfg.typeConverters.DecodeTypeConvert(d.typ.UnsafeIndirect(value), d.schema)
 			if errors.Is(err, errNoTypeConverter) {
 				return
 			}
+			if err == nil {
+				err = d.setConverted(ptr, obj)
+			}
 			if err != nil {
+				d.clear(ptr)
 				r.Error = err
 			}
-			*(*unsafe.Pointer)(ptr) = reflect2.PtrOf(obj)
 		}()
 	}
 
@@ -318,6 +318,27 @@ func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	// Reuse existing instance.
 	d.decoder.Decode(*(*unsafe.Pointer)(ptr), r)
+}
+
+// setConverted stores obj, which a type converter returned, as the value or as what the pointer at ptr points to.
+func (d *unionNullableDecoder) setConverted(ptr unsafe.Pointer, obj any) error {
+	typ := d.typ.Type1()
+	value := reflect.ValueOf(obj)
+	switch {
+	case !value.IsValid():
+		d.clear(ptr)
+	case d.isPtr && value.Type() == reflect.PointerTo(typ):
+		*(*unsafe.Pointer)(ptr) = value.UnsafePointer()
+	case value.Kind() != typ.Kind() || !value.CanConvert(typ):
+		return fmt.Errorf("avro: type converter returned %T for %s", obj, typ)
+	case d.isPtr:
+		converted := reflect.New(typ)
+		converted.Elem().Set(value.Convert(typ))
+		*(*unsafe.Pointer)(ptr) = converted.UnsafePointer()
+	default:
+		reflect.NewAt(typ, ptr).Elem().Set(value.Convert(typ))
+	}
+	return nil
 }
 
 // clear sets the pointer or slice at ptr to nil. All of a slice is cleared, since its length outlives its data otherwise.
@@ -519,6 +540,9 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	defer func() {
+		if r.Error != nil {
+			return
+		}
 		obj, err := r.cfg.typeConverters.DecodeTypeConvert(*pObj, d.schema)
 		if err != nil && !errors.Is(err, errNoTypeConverter) {
 			r.Error = err
@@ -563,6 +587,11 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	d.decoders[i].Decode(newPtr, r)
 
+	if typ.Kind() == reflect.Struct {
+		// A struct of one pointer and fields of no size is kept in an interface in a way reflect2 does not know.
+		*pObj = reflect.NewAt(typ.Type1(), newPtr).Elem().Interface()
+		return
+	}
 	*pObj = typ.UnsafeIndirect(newPtr)
 }
 
@@ -591,9 +620,13 @@ func (d *unionConverterFromAnyCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	obj := new(any)
 	newPtr := reflect2.PtrOf(obj)
 	d.decoder.Decode(newPtr, r)
+	if r.Error != nil {
+		return
+	}
 
 	if *obj == nil {
 		if d.nullable {
+			*(*unsafe.Pointer)(ptr) = nil
 			return
 		}
 
