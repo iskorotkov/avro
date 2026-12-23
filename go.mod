@@ -4,9 +4,9 @@ go 1.26.0
 
 require (
 	github.com/ettle/strcase v0.2.0
-	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/go-viper/mapstructure/v2 v2.6.0
 	github.com/golang/snappy v1.0.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/modern-go/reflect2 v1.0.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/tools v0.54.0
