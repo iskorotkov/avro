@@ -184,7 +184,7 @@ func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 			continue
 		}
 
-		if !r.allowArrayBlock(l, d.item) {
+		if !r.allowItems("decode array", l, d.item.minWireSize) {
 			return
 		}
 
@@ -224,7 +224,7 @@ func (d *mapSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 			continue
 		}
 
-		if !r.allowMapBlock(l, d.value) {
+		if !r.allowItems("decode map", l, mapEntryWireSize(d.value)) {
 			return
 		}
 

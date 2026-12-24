@@ -63,6 +63,7 @@ type mapDecoder struct {
 }
 
 func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	var size int
 	isNil := d.mapType.UnsafeIsNil(ptr)
 
 	for {
@@ -71,9 +72,10 @@ func (d *mapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 			break
 		}
 
-		if !r.allowMapBlock(l, d.value) {
+		if !r.allowMapBlock(l, size, d.value) {
 			return
 		}
+		size += l
 
 		if isNil {
 			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(r.allocItems(l, maxBlockPrealloc, true)))
@@ -133,6 +135,7 @@ type mapDecoderUnmarshaler struct {
 }
 
 func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
+	var size int
 	isNil := d.mapType.UnsafeIsNil(ptr)
 
 	for {
@@ -141,9 +144,10 @@ func (d *mapDecoderUnmarshaler) Decode(ptr unsafe.Pointer, r *Reader) {
 			break
 		}
 
-		if !r.allowMapBlock(l, d.value) {
+		if !r.allowMapBlock(l, size, d.value) {
 			return
 		}
+		size += l
 
 		if isNil {
 			d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(r.allocItems(l, maxBlockPrealloc, true)))

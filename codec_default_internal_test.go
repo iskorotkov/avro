@@ -810,7 +810,7 @@ func TestDecoder_DefaultsCountTowardTheValueLimits(t *testing.T) {
 	}{
 		{
 			name:   "defaults within the limits",
-			cfg:    Config{MaxSliceAllocSize: 11, MaxMapAllocSize: 3},
+			cfg:    Config{MaxTotalItems: 14},
 			writer: writer,
 			reader: reader,
 			data:   record(8),
@@ -821,8 +821,16 @@ func TestDecoder_DefaultsCountTowardTheValueLimits(t *testing.T) {
 				"m": map[string]any{"x": 1, "y": 2},
 			},
 		},
-		{name: "default elements over the element limit", cfg: Config{MaxSliceAllocSize: 10}, writer: writer, reader: reader, data: record(8), wantErr: ErrMaxSliceAllocSize},
-		{name: "default entries over the entry limit", cfg: Config{MaxMapAllocSize: 2}, writer: writer, reader: reader, data: record(1), wantErr: ErrMaxMapAllocSize},
+		{name: "default items over the total limit", cfg: Config{MaxTotalItems: 13}, writer: writer, reader: reader, data: record(8), wantErr: ErrMaxTotalItems},
+		{
+			// The schema decides how long a default is, so the limits on one array or map do not refuse it.
+			name:   "defaults longer than the limits of an array and a map",
+			cfg:    Config{MaxSliceAllocSize: 2, MaxMapAllocSize: 1},
+			writer: writer,
+			reader: reader,
+			data:   record(1),
+			want:   map[string]any{"a": []any{1}, "n": map[string]any{"k": 1}, "b": []any{1, 2, 3}, "m": map[string]any{"x": 1, "y": 2}},
+		},
 		{
 			// Each item takes five bytes, which back its three small defaults.
 			name:   "small defaults behind the item's bytes",
@@ -834,13 +842,13 @@ func TestDecoder_DefaultsCountTowardTheValueLimits(t *testing.T) {
 			want: slices.Repeat([]any{map[string]any{"a": 1, "b": 1, "c": 1, "d": 1, "e": 1, "x": 0, "y": 0, "z": 0}}, 20),
 		},
 		{
-			// Each of the four items fills b from its default, so twelve default elements count against ten.
-			name:    "defaults of many items over the element limit",
-			cfg:     Config{MaxSliceAllocSize: 10},
+			// Each of the four items fills b from its default, so sixteen items count against fifteen.
+			name:    "defaults of many items over the total limit",
+			cfg:     Config{MaxTotalItems: 15},
 			writer:  `{"type":"array","items":{"type":"record","name":"W","fields":[]}}`,
 			reader:  `{"type":"array","items":{"type":"record","name":"W","fields":[{"name":"b","type":{"type":"array","items":"int"},"default":[1,2,3]}]}}`,
 			data:    append(EncodeIntToBytes(4), 0x00),
-			wantErr: ErrMaxSliceAllocSize,
+			wantErr: ErrMaxTotalItems,
 		},
 		{
 			// The 600 nulls of the default count once for each use, by the default itself, not again by the reader that decodes it.

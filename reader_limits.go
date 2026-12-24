@@ -52,11 +52,15 @@ var (
 	// ErrMaxDepth is reported when recursive values nest deeper than `Config.MaxDepth`.
 	ErrMaxDepth = errors.New("nesting depth exceeds `Config.MaxDepth`")
 
-	// ErrMaxSliceAllocSize is reported when a decoded value holds more array elements than `Config.MaxSliceAllocSize`.
+	// ErrMaxSliceAllocSize is reported when an array holds more items than `Config.MaxSliceAllocSize`.
 	ErrMaxSliceAllocSize = errors.New("size is greater than `Config.MaxSliceAllocSize`")
 
-	// ErrMaxMapAllocSize is reported when a decoded value holds more map entries than `Config.MaxMapAllocSize`.
+	// ErrMaxMapAllocSize is reported when a map holds more entries than `Config.MaxMapAllocSize`.
 	ErrMaxMapAllocSize = errors.New("size is greater than `Config.MaxMapAllocSize`")
+
+	// ErrMaxTotalItems is reported when all arrays and maps of a decoded value together hold more items than
+	// `Config.MaxTotalItems`.
+	ErrMaxTotalItems = errors.New("arrays and maps hold more items than `Config.MaxTotalItems`")
 
 	// ErrMaxByteSliceSize is reported when a bytes or string value is longer than `Config.MaxByteSliceSize`.
 	ErrMaxByteSliceSize = errors.New("size is greater than `Config.MaxByteSliceSize`")
@@ -71,16 +75,16 @@ var (
 
 // isLimitError reports whether err is that of a limit of `Config`.
 func isLimitError(err error) bool {
-	return slices.ContainsFunc([]error{ErrMaxDepth, ErrMaxSliceAllocSize, ErrMaxMapAllocSize, ErrMaxByteSliceSize, ErrMaxValuesWithoutInput},
+	return slices.ContainsFunc([]error{ErrMaxDepth, ErrMaxSliceAllocSize, ErrMaxMapAllocSize, ErrMaxTotalItems, ErrMaxByteSliceSize, ErrMaxValuesWithoutInput},
 		func(limit error) bool { return errors.Is(err, limit) })
 }
 
 // readerLimits tracks the resources consumed by the outermost value currently being decoded.
 type readerLimits struct {
-	open      int
-	nest      nesting
-	sliceElem int
-	mapElem   int
+	open int
+	nest nesting
+	// items counts the array items and map entries of the value.
+	items int
 	// start is the input offset where the budget of values without input began.
 	start int
 	// withoutInput counts values built that take no bytes.
@@ -193,18 +197,39 @@ func (r *Reader) reportTruncated(operation, msg string) {
 	r.reportErr(operation, fmt.Errorf("%s: %w", msg, io.ErrUnexpectedEOF))
 }
 
-// allowArrayBlock reports whether an array block of n items of the given shape may be decoded.
-func (r *Reader) allowArrayBlock(n int, item itemShape) bool {
+// allowArrayBlock reports whether an array block of n items of the given shape may be decoded into a slice that holds
+// size items already.
+func (r *Reader) allowArrayBlock(n, size int, item itemShape) bool {
 	const op = "decode array"
-	return r.charge(&r.limits.sliceElem, n, r.cfg.getMaxSliceAllocSize(), op, ErrMaxSliceAllocSize) &&
-		r.allowBlock(op, n, item.minWireSize)
+	return r.allowLength(op, n, size, r.cfg.getMaxSliceAllocSize(), ErrMaxSliceAllocSize) && r.allowItems(op, n, item.minWireSize)
 }
 
-// allowMapBlock reports whether a map block of n entries whose values have the given shape may be decoded.
-func (r *Reader) allowMapBlock(n int, value itemShape) bool {
+// allowMapBlock reports whether a map block of n entries whose values have the given shape may be decoded into a map
+// after size other entries.
+func (r *Reader) allowMapBlock(n, size int, value itemShape) bool {
 	const op = "decode map"
-	return r.charge(&r.limits.mapElem, n, r.cfg.getMaxMapAllocSize(), op, ErrMaxMapAllocSize) &&
-		r.allowBlock(op, n, mapEntryWireSize(value))
+	return r.allowLength(op, n, size, r.cfg.getMaxMapAllocSize(), ErrMaxMapAllocSize) && r.allowItems(op, n, mapEntryWireSize(value))
+}
+
+// allowLength checks n more items of one array or map against the limit of its length. A field default is as long as
+// its schema says, so that limit is not for it.
+func (r *Reader) allowLength(op string, n, size, limit int, err error) bool {
+	if n > limit-size && !r.limits.helper {
+		r.reportErr(op, err)
+		return false
+	}
+	return true
+}
+
+// allowItems charges the n items of a block to the value being decoded, and checks the input they take, at least
+// minWireSize bytes each, against the remaining input.
+func (r *Reader) allowItems(op string, n, minWireSize int) bool {
+	if n > r.cfg.getMaxTotalItems()-r.limits.items {
+		r.reportErr(op, ErrMaxTotalItems)
+		return false
+	}
+	r.limits.items += n
+	return r.allowBlock(op, n, minWireSize)
 }
 
 // mapEntryWireSize returns a lower bound on the input bytes one map entry takes: its key and its value.
@@ -304,7 +329,7 @@ func (r *Reader) shareLimits(rr *Reader, fn func()) {
 	rr.limits.start = rr.offset() - (r.offset() - r.limits.start + r.limits.owed)
 	defer func() {
 		saved.withoutInput, saved.memory, saved.memoryRest = rr.limits.withoutInput, rr.limits.memory, rr.limits.memoryRest
-		saved.sliceElem, saved.mapElem = rr.limits.sliceElem, rr.limits.mapElem
+		saved.items = rr.limits.items
 		r.limits = saved
 		rr.limits = readerLimits{}
 	}()
@@ -347,13 +372,4 @@ func preallocFields(n, levels int) int {
 func exceeds(n, size, rem int) bool {
 	hi, lo := bits.Mul64(uint64(n), uint64(size))
 	return hi != 0 || lo > uint64(rem)
-}
-
-func (r *Reader) charge(used *int, n, limit int, op string, err error) bool {
-	if n > limit-*used {
-		r.reportErr(op, err)
-		return false
-	}
-	*used += n
-	return true
 }

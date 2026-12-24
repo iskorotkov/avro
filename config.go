@@ -59,17 +59,21 @@ type Config struct {
 	// If this size is exceeded, the Reader returns an error. This can be disabled by setting a negative number.
 	MaxByteSliceSize int
 
-	// MaxSliceAllocSize is the maximum total number of array elements the decoder will read for a
-	// single decoded value, summed over all arrays it contains. It is set to the max heap allocation
-	// size by default.
+	// MaxSliceAllocSize is the maximum number of items of one array the decoder will read, set to the max heap
+	// allocation size by default. It does not apply to field defaults and skipped fields.
 	// If this size is exceeded, the decoder returns an error.
 	MaxSliceAllocSize int
 
-	// MaxMapAllocSize is the maximum total number of map entries the decoder will read for a
-	// single decoded value, summed over all maps it contains. It is set to the max heap allocation
-	// size by default.
+	// MaxMapAllocSize is the maximum number of entries of one map the decoder will read, set to the max heap
+	// allocation size by default. It does not apply to field defaults and skipped fields.
 	// If this size is exceeded, the decoder returns an error.
 	MaxMapAllocSize int
+
+	// MaxTotalItems is the maximum number of array items and map entries the decoder will read for a single decoded
+	// value, counted together over all arrays and maps it contains, including skipped fields and field defaults.
+	// It is unlimited when set to zero or a negative number.
+	// If this number is exceeded, the decoder returns an error.
+	MaxTotalItems int
 
 	// MaxDepth is the maximum number of nested values of recursive record types (records that can
 	// contain themselves) the decoder and encoder will follow. It defaults to 10000 when set to zero.
@@ -342,6 +346,13 @@ func (c *frozenConfig) getMaxMapAllocSize() int {
 		return maxAllocSize
 	}
 	return size
+}
+
+func (c *frozenConfig) getMaxTotalItems() int {
+	if c.config.MaxTotalItems <= 0 {
+		return math.MaxInt
+	}
+	return c.config.MaxTotalItems
 }
 
 func (c *frozenConfig) getMaxDepth() int {

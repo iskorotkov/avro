@@ -137,7 +137,7 @@ func (r *Reader) readNext(schema Schema) any {
 		items := a.Items()
 		arr := []any{}
 		item := a.item()
-		r.readArrayCB(func(n int) bool { return r.allowArrayBlock(n, item) }, func(r *Reader) bool {
+		r.readArrayCB(func(n int) bool { return r.allowArrayBlock(n, len(arr), item) }, func(r *Reader) bool {
 			if !r.startBlockItem("decode array", item) {
 				return false
 			}
@@ -149,7 +149,13 @@ func (r *Reader) readNext(schema Schema) any {
 		m := schema.(*MapSchema)
 		obj := map[string]any{}
 		value := m.value()
-		r.readMapCB(func(n int) bool { return r.allowMapBlock(n, value) }, func(r *Reader, field string) bool {
+		size := 0
+		allow := func(n int) bool {
+			allowed := r.allowMapBlock(n, size, value)
+			size += n
+			return allowed
+		}
+		r.readMapCB(allow, func(r *Reader, field string) bool {
 			if !r.startBlockItem("decode map", value) {
 				return false
 			}

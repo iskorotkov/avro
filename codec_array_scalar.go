@@ -99,7 +99,7 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 			break
 		}
 
-		if !r.allowArrayBlock(l, d.item) {
+		if !r.allowArrayBlock(l, size, d.item) {
 			return
 		}
 

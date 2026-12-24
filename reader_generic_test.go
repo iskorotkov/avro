@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"slices"
 	"strconv"
 	"testing"
 	"testing/iotest"
@@ -467,6 +468,38 @@ func TestReader_CallbacksChargeOnlyTheValuesTheyRead(t *testing.T) {
 
 			require.NoError(t, r.Error)
 			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestReader_ReadNextLimitsItems(t *testing.T) {
+	schema := avro.MustParse(`{"type":"array","items":{"type":"map","values":"int"}}`)
+	// Two maps of two entries each, in blocks of one.
+	entry := func(key byte) []byte { return []byte{0x02, 0x02, key, 0x02} }
+	oneMap := slices.Concat(entry('a'), entry('b'), []byte{0x00})
+	data := slices.Concat([]byte{0x02}, oneMap, []byte{0x02}, oneMap, []byte{0x00})
+	want := []any{map[string]any{"a": 1, "b": 1}, map[string]any{"a": 1, "b": 1}}
+
+	tests := []struct {
+		name    string
+		cfg     avro.Config
+		wantErr error
+	}{
+		{name: "within the limits", cfg: avro.Config{MaxSliceAllocSize: 2, MaxMapAllocSize: 2, MaxTotalItems: 6}},
+		{name: "array too long", cfg: avro.Config{MaxSliceAllocSize: 1}, wantErr: avro.ErrMaxSliceAllocSize},
+		{name: "map too long", cfg: avro.Config{MaxMapAllocSize: 1}, wantErr: avro.ErrMaxMapAllocSize},
+		{name: "too many items", cfg: avro.Config{MaxTotalItems: 5}, wantErr: avro.ErrMaxTotalItems},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := avro.NewReader(iotest.OneByteReader(bytes.NewReader(data)), 64, avro.WithReaderConfig(test.cfg.Freeze()))
+
+			got := r.ReadNext(schema)
+
+			require.ErrorIs(t, r.Error, test.wantErr)
+			if test.wantErr == nil {
+				assert.Equal(t, want, got)
+			}
 		})
 	}
 }

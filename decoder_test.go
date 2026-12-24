@@ -194,8 +194,7 @@ func TestDecoder_BlockCountExceedsRemainingInput(t *testing.T) {
 	}
 }
 
-func TestUnmarshal_ElementLimitsCountEveryCollection(t *testing.T) {
-	avro.DefaultConfig = avro.Config{MaxSliceAllocSize: 5, MaxMapAllocSize: 5}.Freeze()
+func TestUnmarshal_LimitsItemsOfOneCollectionAndOfAll(t *testing.T) {
 	defer ConfigTeardown()
 
 	const (
@@ -205,66 +204,45 @@ func TestUnmarshal_ElementLimitsCountEveryCollection(t *testing.T) {
 	threeItems := []byte{0x06, 0x02, 0x04, 0x06, 0x00}
 	twoItems := []byte{0x04, 0x02, 0x04, 0x00}
 	threeEntries := []byte{0x06, 0x02, 'a', 0x02, 0x02, 'b', 0x04, 0x02, 'c', 0x06, 0x00}
-	twoEntries := []byte{0x04, 0x02, 'a', 0x02, 0x02, 'b', 0x04, 0x00}
 
+	each := avro.Config{MaxSliceAllocSize: 3, MaxMapAllocSize: 3}
+	all := avro.Config{MaxTotalItems: 5}
 	tests := []struct {
 		name    string
+		cfg     avro.Config
 		a, b    string
 		data    []byte
 		got     any
 		wantErr error
 	}{
-		{
-			name: "arrays within the limit together",
-			a:    intArray,
-			b:    intArray,
-			data: slices.Concat(threeItems, twoItems),
-			got:  &struct{ A, B []int }{},
-		},
-		{
-			name:    "arrays over the limit together",
-			a:       intArray,
-			b:       intArray,
-			data:    slices.Concat(threeItems, threeItems),
-			got:     &struct{ A, B []int }{},
-			wantErr: avro.ErrMaxSliceAllocSize,
-		},
+		{name: "arrays within the limit of each", cfg: each, a: intArray, b: intArray, data: slices.Concat(threeItems, threeItems), got: &struct{ A, B []int }{}},
+		{name: "maps within the limit of each", cfg: each, a: intMap, b: intMap, data: slices.Concat(threeEntries, threeEntries), got: &struct{ A, B map[string]int }{}},
+		{name: "array over its limit", cfg: avro.Config{MaxSliceAllocSize: 2}, a: intMap, b: intArray, data: slices.Concat(threeEntries, threeItems), got: &struct {
+			A map[string]int
+			B []int
+		}{}, wantErr: avro.ErrMaxSliceAllocSize},
+		{name: "map over its limit", cfg: avro.Config{MaxMapAllocSize: 2}, a: intArray, b: intMap, data: slices.Concat(threeItems, threeEntries), got: &struct {
+			A []int
+			B map[string]int
+		}{}, wantErr: avro.ErrMaxMapAllocSize},
+		{name: "map of text keys over its limit", cfg: avro.Config{MaxMapAllocSize: 2}, a: intArray, b: intMap, data: slices.Concat(threeItems, threeEntries), got: &struct {
+			A []int
+			B map[*textUnmarshallerInt]int
+		}{}, wantErr: avro.ErrMaxMapAllocSize},
+		{name: "skipped array over the limit of each", cfg: avro.Config{MaxSliceAllocSize: 2}, a: intArray, b: intArray, data: slices.Concat(threeItems, twoItems), got: &struct{ B []int }{}},
+		{name: "arrays within the total limit", cfg: all, a: intArray, b: intArray, data: slices.Concat(threeItems, twoItems), got: &struct{ A, B []int }{}},
+		{name: "arrays over the total limit", cfg: all, a: intArray, b: intArray, data: slices.Concat(threeItems, threeItems), got: &struct{ A, B []int }{}, wantErr: avro.ErrMaxTotalItems},
+		{name: "array and map over the total limit", cfg: all, a: intArray, b: intMap, data: slices.Concat(threeItems, threeEntries), got: &struct {
+			A []int
+			B map[string]int
+		}{}, wantErr: avro.ErrMaxTotalItems},
+		{name: "skipped map and array over the total limit", cfg: all, a: intMap, b: intArray, data: slices.Concat(threeEntries, threeItems), got: &struct{ B []int }{}, wantErr: avro.ErrMaxTotalItems},
 		{
 			// The interface decodes into its pointer with a nested ReadVal, which shares the outer limit.
-			name: "array inside an interface holding a pointer",
-			a:    intArray,
-			b:    intArray,
-			data: slices.Concat(threeItems, threeItems),
-			got: &struct {
+			name: "array inside an interface holding a pointer", cfg: all, a: intArray, b: intArray, data: slices.Concat(threeItems, threeItems), got: &struct {
 				A []int
 				B any
-			}{B: &[]int{}},
-			wantErr: avro.ErrMaxSliceAllocSize,
-		},
-		{
-			name: "maps within the limit together",
-			a:    intMap,
-			b:    intMap,
-			data: slices.Concat(threeEntries, twoEntries),
-			got:  &struct{ A, B map[string]int }{},
-		},
-		{
-			name:    "maps over the limit together",
-			a:       intMap,
-			b:       intMap,
-			data:    slices.Concat(threeEntries, threeEntries),
-			got:     &struct{ A, B map[string]int }{},
-			wantErr: avro.ErrMaxMapAllocSize,
-		},
-		{
-			name: "array and map counted against their own limits",
-			a:    intArray,
-			b:    intMap,
-			data: slices.Concat(threeItems, threeEntries),
-			got: &struct {
-				A []int
-				B map[string]int
-			}{},
+			}{B: &[]int{}}, wantErr: avro.ErrMaxTotalItems,
 		},
 	}
 
@@ -275,7 +253,7 @@ func TestUnmarshal_ElementLimitsCountEveryCollection(t *testing.T) {
 				{"name":"B","type":` + test.b + `}
 			]}`)
 
-			err := avro.Unmarshal(schema, test.data, test.got)
+			err := test.cfg.Freeze().Unmarshal(schema, test.data, test.got)
 
 			require.ErrorIs(t, err, test.wantErr)
 		})
