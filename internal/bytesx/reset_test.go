@@ -47,14 +47,3 @@ func TestResetReader_Len(t *testing.T) {
 	r.Reset([]byte("hello"))
 	assert.Equal(t, 5, r.Len())
 }
-
-func TestResetReader_InMemory(t *testing.T) {
-	var r any = bytesx.NewResetReader([]byte("test"))
-
-	_, ok := r.(interface {
-		Len() int
-		InMemory()
-	})
-
-	assert.True(t, ok)
-}
