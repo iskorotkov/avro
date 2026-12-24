@@ -33,6 +33,7 @@ func (m *testEnumTextUnmarshaler) UnmarshalText(data []byte) error {
 func ConfigTeardown() {
 	// Reset the caches
 	DefaultConfig = Config{}.Freeze()
+	DefaultSchemaCache = &SchemaCache{}
 }
 
 func TestDecoder_InvalidDefault(t *testing.T) {
