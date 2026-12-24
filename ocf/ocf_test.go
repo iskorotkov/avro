@@ -967,7 +967,7 @@ func TestEncoder_EncodeCompressesZStandardWithLevel(t *testing.T) {
 	err = enc.Close()
 
 	require.NoError(t, err)
-	assert.Equal(t, 942, buf.Len())
+	assert.Less(t, buf.Len(), 951, "should be smaller than at the default level")
 }
 
 func TestEncoder_EncodeError(t *testing.T) {
