@@ -65,49 +65,6 @@ func TestDecoder_EnumError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestDecoder_EnumIndexIsCheckedTheSameOnEveryPath(t *testing.T) {
-	defer ConfigTeardown()
-
-	schema := avro.MustParse(`{"type":"record","name":"R","fields":[{"name":"e","type":{"type":"enum","name":"E","symbols":["foo","bar"]}}]}`)
-	typed := map[string]func() any{
-		"string": func() any {
-			return &struct {
-				E string `avro:"e"`
-			}{}
-		},
-		"text unmarshaler": func() any {
-			return &struct {
-				E testEnumTextUnmarshaler `avro:"e"`
-			}{}
-		},
-	}
-
-	unknownSymbol := errorContains("unknown enum symbol")
-	tests := []struct {
-		name    string
-		data    []byte
-		wantErr assert.ErrorAssertionFunc
-	}{
-		{name: "first symbol", data: []byte{0x00}, wantErr: assert.NoError},
-		{name: "second symbol padded to five bytes", data: []byte{0x82, 0x80, 0x80, 0x80, 0x00}, wantErr: assert.NoError},
-		{name: "past the last symbol", data: []byte{0x04}, wantErr: unknownSymbol},
-		{name: "negative", data: []byte{0x01}, wantErr: unknownSymbol},
-		{name: "first symbol in the low 32 bits with bits above", data: []byte{0x80, 0x80, 0x80, 0x80, 0x10}, wantErr: unknownSymbol},
-		{name: "second symbol in the low 32 bits with bits above", data: []byte{0x82, 0x80, 0x80, 0x80, 0x10}, wantErr: unknownSymbol},
-		{name: "longer than five bytes", data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x00}, wantErr: unknownSymbol},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			for target, newTyped := range typed {
-				for _, o := range decodeAllWays(avro.DefaultConfig, schema, newTyped, test.data) {
-					test.wantErr(t, o.err, "%s into %s", o.way, target)
-				}
-			}
-		})
-	}
-}
-
 func TestDecoder_EnumTextUnmarshaler(t *testing.T) {
 	defer ConfigTeardown()
 

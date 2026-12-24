@@ -2,11 +2,14 @@ package avro_test
 
 import (
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/iskorotkov/avro/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const fuzzDecoderSchema = `{
@@ -61,6 +64,59 @@ type fuzzTree struct {
 	Next     *fuzzTree  `avro:"next"`
 }
 
+func FuzzDecoder(f *testing.F) {
+	fuzzDecoder(f, fuzzLimitedConfig(), fuzzRecordTarget())
+}
+
+func FuzzDecoderDefaultConfig(f *testing.F) {
+	fuzzDecoder(f, avro.Config{}, fuzzRecordTarget())
+}
+
+func FuzzDecoderRecursive(f *testing.F) {
+	fuzzDecoder(f, fuzzLimitedConfig(), fuzzTreeTarget())
+}
+
+func TestDecoder_EveryTruncationReturnsUnexpectedEOF(t *testing.T) {
+	defer ConfigTeardown()
+
+	for name, target := range fuzzTargets() {
+		t.Run(name, func(t *testing.T) {
+			for _, seed := range target.seeds {
+				data, err := avro.Marshal(target.schema, seed)
+				require.NoError(t, err)
+
+				for n := 1; n < len(data); n++ {
+					for _, o := range decodeAllWays(avro.DefaultConfig, target.schema, target.newTyped, data[:n]) {
+						assert.ErrorIsf(t, o.err, io.ErrUnexpectedEOF, "prefix of %d/%d bytes decoded by %s", n, len(data), o.way)
+						assert.NotErrorIsf(t, o.err, io.EOF, "prefix of %d/%d bytes decoded by %s", n, len(data), o.way)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestDecoder_EveryCorruptedByteDecodesAlikeEveryWay(t *testing.T) {
+	defer ConfigTeardown()
+
+	for name, target := range fuzzTargets() {
+		t.Run(name, func(t *testing.T) {
+			for _, seed := range target.seeds {
+				data, err := avro.Marshal(target.schema, seed)
+				require.NoError(t, err)
+
+				for i, b := range data {
+					for _, corrupted := range []byte{0x00, 0x06, 0x7e, 0x7f, 0x80, 0xff, b ^ 0x01} {
+						mutated := slices.Clone(data)
+						mutated[i] = corrupted
+						checkDecodeAgreement(t, avro.DefaultConfig, target, decodeAllWays(avro.DefaultConfig, target.schema, target.newTyped, mutated))
+					}
+				}
+			}
+		})
+	}
+}
+
 // fuzzTarget is a schema with seed values and the typed Go value its data decodes into.
 type fuzzTarget struct {
 	schema   avro.Schema
@@ -68,35 +124,36 @@ type fuzzTarget struct {
 	newTyped func() any
 }
 
+func fuzzTargets() map[string]fuzzTarget {
+	return map[string]fuzzTarget{"record": fuzzRecordTarget(), "recursive": fuzzTreeTarget()}
+}
+
 func fuzzRecordTarget() fuzzTarget {
-	var seeds []any
-	for _, s := range fuzzSeeds() {
-		seeds = append(seeds, s)
-	}
-	return fuzzTarget{schema: avro.MustParse(fuzzDecoderSchema), seeds: seeds, newTyped: func() any { return &fuzzRecord{} }}
+	return fuzzTarget{schema: avro.MustParse(fuzzDecoderSchema), newTyped: newOf[fuzzRecord], seeds: []any{
+		fuzzRecord{E: "A"},
+		fuzzRecord{
+			I: 1, L: 2, F: 3, D: 4, B: true, S: "hello",
+			By: []byte{0x00, 0x01}, U: map[string]any{"int": int32(7)},
+			A: []int64{1, 2, 3}, M: map[string]string{"k": "v"},
+			E: "A", X: [4]byte{1, 2, 3, 4},
+		},
+		fuzzRecord{
+			I: -1 << 30, L: -1 << 60, F: -1.5, D: -2.5, B: false,
+			S: "", By: nil, U: nil, A: nil, M: nil,
+			E: "C", X: [4]byte{},
+		},
+		// Index varints with bits above 32, which a corrupted length makes the union and the enum read.
+		fuzzRecord{By: []byte{0x80, 0x80, 0x80, 0x80, 0x10}, E: "A"},
+		fuzzRecord{By: []byte{0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x80, 0x10}, E: "A"},
+	}}
 }
 
 func fuzzTreeTarget() fuzzTarget {
-	seeds := []any{
+	return fuzzTarget{schema: avro.MustParse(fuzzTreeSchema), newTyped: newOf[fuzzTree], seeds: []any{
 		fuzzTree{},
 		fuzzTree{V: 1, Children: []fuzzTree{{V: 2}, {V: 3, Next: &fuzzTree{V: 4}}}},
 		fuzzTree{V: -1, Next: &fuzzTree{Next: &fuzzTree{Children: []fuzzTree{{}}}}},
-	}
-	return fuzzTarget{schema: avro.MustParse(fuzzTreeSchema), seeds: seeds, newTyped: func() any { return &fuzzTree{} }}
-}
-
-func FuzzDecoder(f *testing.F) {
-	fuzzDecoder(f, fuzzLimitedConfig(), fuzzRecordTarget())
-}
-
-// FuzzDecoderDefaultConfig fuzzes the limits users get without any configuration.
-func FuzzDecoderDefaultConfig(f *testing.F) {
-	fuzzDecoder(f, avro.Config{}, fuzzRecordTarget())
-}
-
-// FuzzDecoderRecursive fuzzes a recursive record that nests through arrays and unions.
-func FuzzDecoderRecursive(f *testing.F) {
-	fuzzDecoder(f, fuzzLimitedConfig(), fuzzTreeTarget())
+	}}
 }
 
 func fuzzLimitedConfig() avro.Config {
@@ -128,26 +185,6 @@ func fuzzDecoder(f *testing.F, cfg avro.Config, target fuzzTarget) {
 		}
 		checkDecodeAgreement(t, api, target, decodeAllWays(api, target.schema, target.newTyped, data))
 	})
-}
-
-func fuzzSeeds() []fuzzRecord {
-	return []fuzzRecord{
-		{E: "A"},
-		{
-			I: 1, L: 2, F: 3, D: 4, B: true, S: "hello",
-			By: []byte{0x00, 0x01}, U: map[string]any{"int": int32(7)},
-			A: []int64{1, 2, 3}, M: map[string]string{"k": "v"},
-			E: "A", X: [4]byte{1, 2, 3, 4},
-		},
-		{
-			I: -1 << 30, L: -1 << 60, F: -1.5, D: -2.5, B: false,
-			S: "", By: nil, U: nil, A: nil, M: nil,
-			E: "C", X: [4]byte{},
-		},
-		// Index varints with bits above 32: a corrupted length that drops these bytes makes the union and the enum read them.
-		{By: []byte{0x80, 0x80, 0x80, 0x80, 0x10}, E: "A"},
-		{By: []byte{0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x80, 0x10}, E: "A"},
-	}
 }
 
 // checkDecodeAgreement checks that all decode paths agree on success and that successful values re-encode identically.
@@ -196,8 +233,7 @@ type reencoding struct {
 func reencode(t *testing.T, api avro.API, schema avro.Schema, o decodeOutcome) reencoding {
 	t.Helper()
 
-	// Typed values are pointers to what was decoded, and Marshal reads a pointer to a nil pointer or interface as a
-	// nil pointer, so the pointed-to value is encoded.
+	// Marshal reads a pointer to a nil pointer or interface as a nil pointer, so the pointed-to value is encoded.
 	v := o.value
 	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && !rv.IsNil() {
 		v = rv.Elem().Interface()
@@ -210,6 +246,5 @@ func reencode(t *testing.T, api avro.API, schema avro.Schema, o decodeOutcome) r
 	if err = api.Unmarshal(schema, data, &generic); err != nil {
 		t.Fatalf("decode %s re-encoding %x: %v", o.way, data, err)
 	}
-	// Printing sorts map keys, so equal values print identically.
 	return reencoding{data: data, value: fmt.Sprintf("%#v", generic)}
 }

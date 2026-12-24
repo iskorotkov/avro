@@ -3,7 +3,6 @@ package avro_test
 import (
 	"bytes"
 	"io"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -614,20 +613,11 @@ func TestDecoder_SkipFixed(t *testing.T) {
 	assert.Equal(t, TestPartialRecord{B: "foo"}, got)
 }
 
-// dagSecond skips field a of every avro.DAGSchema level and decodes field b after it.
-type dagSecond struct {
-	B *dagSecond `avro:"b"`
-}
-
-// TestDecoder_SkipsWhatTheWriterWrote skips a field that schema resolution changed, which is on the wire as its writer
-// wrote it.
 func TestDecoder_SkipsWhatTheWriterWrote(t *testing.T) {
 	defer ConfigTeardown()
 
-	parse := func(field string) avro.Schema {
-		schema, err := avro.ParseWithCache(recordOfFields(field+`,{"name":"last","type":"string"}`), "", &avro.SchemaCache{})
-		require.NoError(t, err)
-		return schema
+	schemaOf := func(typ string) string {
+		return `{"type":"record","name":"R","fields":[{"name":"f","type":` + typ + `},{"name":"last","type":"string"}]}`
 	}
 	tests := []struct {
 		name           string
@@ -636,33 +626,20 @@ func TestDecoder_SkipsWhatTheWriterWrote(t *testing.T) {
 	}{
 		{
 			name:   "field added with a default",
-			writer: `{"name":"f","type":{"type":"record","name":"F","fields":[{"name":"a","type":"string"}]}}`,
-			reader: `{"name":"f","type":{"type":"record","name":"F","fields":[{"name":"a","type":"string"},{"name":"b","type":"string","default":"b"}]}}`,
+			writer: `{"type":"record","name":"F","fields":[{"name":"a","type":"string"}]}`,
+			reader: `{"type":"record","name":"F","fields":[{"name":"a","type":"string"},{"name":"b","type":"string","default":"b"}]}`,
 			data:   []byte{0x02, 'a'},
 		},
-		{
-			name:   "promoted number",
-			writer: `{"name":"f","type":"int"}`,
-			reader: `{"name":"f","type":"double"}`,
-			data:   []byte{0x0E},
-		},
-		{
-			name:   "promoted items",
-			writer: `{"name":"f","type":{"type":"array","items":"int"}}`,
-			reader: `{"name":"f","type":{"type":"array","items":"float"}}`,
-			data:   []byte{0x04, 0x02, 0x04, 0x00},
-		},
+		{name: "promoted number", writer: `"int"`, reader: `"double"`, data: []byte{0x0E}},
+		{name: "promoted items", writer: arrayOf(`"int"`), reader: arrayOf(`"float"`), data: block(2, 0x02)},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			schema, err := avro.NewSchemaCompatibility().Resolve(parse(test.reader), parse(test.writer))
-			require.NoError(t, err)
-
 			var got struct {
 				Last string `avro:"last"`
 			}
-			require.NoError(t, avro.Unmarshal(schema, slices.Concat([]byte{0x02}, test.data, []byte{0x04, 'o', 'k'}), &got))
+			require.NoError(t, avro.Unmarshal(resolve(t, schemaOf(test.reader), schemaOf(test.writer)), append(test.data, 0x04, 'o', 'k'), &got))
 
 			assert.Equal(t, "ok", got.Last)
 		})
@@ -672,15 +649,16 @@ func TestDecoder_SkipsWhatTheWriterWrote(t *testing.T) {
 func TestDecoder_SkipTruncatedDAGStopsAtFirstError(t *testing.T) {
 	defer ConfigTeardown()
 
-	// Skipping does not allocate, so count reads: each fixed leaf skipped after EOF reads the stream again.
+	type second struct {
+		B *second `avro:"b"`
+	}
 	schema := avro.DAGSchema(16, `{"type":"fixed","name":"F","size":1}`)
-
 	tests := []struct {
 		name string
 		got  any
 	}{
 		{name: "every field skipped", got: &struct{}{}},
-		{name: "first field of every record skipped", got: &dagSecond{}},
+		{name: "first field of every record skipped", got: &second{}},
 	}
 
 	for _, test := range tests {

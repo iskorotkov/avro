@@ -352,24 +352,18 @@ func TestDecoder_MapInvalidKeyType(t *testing.T) {
 func TestUnmarshal_MapUnmarshalerStopsAtFirstError(t *testing.T) {
 	defer ConfigTeardown()
 
-	schema := avro.MustParse(`{"type":"map","values":"int"}`)
-	// Two entries are announced and only the first is complete.
-	first := []byte{0x04, 0x02, '1', 0x02}
-
 	tests := []struct {
 		name string
 		data []byte
 	}{
-		// A key that was not read must not reach UnmarshalText, whose error would hide the EOF.
-		{name: "key cut short", data: append(first, 0x80)},
-		// A value that was not read must not be stored.
-		{name: "value cut short", data: append(first, 0x02, '2', 0x80)},
+		{name: "key cut short", data: []byte{0x04, 0x02, '1', 0x02, 0x80}},
+		{name: "value cut short", data: []byte{0x04, 0x02, '1', 0x02, 0x02, '2', 0x80}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			var got map[*textUnmarshallerInt]int
-			err := avro.Unmarshal(schema, test.data, &got)
+			err := avro.Unmarshal(avro.MustParse(mapOf(`"int"`)), test.data, &got)
 
 			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			assert.Len(t, got, 1)

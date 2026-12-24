@@ -397,27 +397,21 @@ func TestDecoder_RefStruct(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-// dagNode matches every level of avro.DAGSchema.
-type dagNode struct {
-	V int64    `avro:"v"`
-	A *dagNode `avro:"a"`
-	B *dagNode `avro:"b"`
-}
-
 func TestDecoder_TruncatedDAGStopsAtFirstError(t *testing.T) {
 	defer ConfigTeardown()
 
-	// A decode path that keeps going after the first error allocates for each of the 2^16 nodes.
+	type node struct {
+		V int64 `avro:"v"`
+		A *node `avro:"a"`
+		B *node `avro:"b"`
+	}
 	schema := avro.MustParse(avro.DAGSchema(16, `"long"`))
-	data := []byte{0x02}
 
-	var outcomes []decodeOutcome
 	allocs := testing.AllocsPerRun(1, func() {
-		outcomes = decodeAllWays(avro.DefaultConfig, schema, func() any { return &dagNode{} }, data)
+		for _, o := range decodeAllWays(avro.DefaultConfig, schema, newOf[node], []byte{0x02}) {
+			assert.ErrorIs(t, o.err, io.ErrUnexpectedEOF, o.way)
+		}
 	})
 
-	for _, o := range outcomes {
-		assert.ErrorIs(t, o.err, io.ErrUnexpectedEOF, o.way)
-	}
 	assert.Less(t, allocs, float64(1000))
 }

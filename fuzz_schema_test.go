@@ -2,9 +2,7 @@ package avro_test
 
 import (
 	"bytes"
-	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/iskorotkov/avro/v2"
@@ -41,8 +39,6 @@ func FuzzSchemaParse(f *testing.F) {
 	f.Add([]byte(""))
 	f.Add([]byte("{"))
 
-	// Decoding with every parsed schema checks that no schema makes building or running a decoder slow or crash.
-	// Caching would keep a decoder for every schema the fuzzer tries.
 	api := avro.Config{DisableCaching: true}.Freeze()
 	payloads := [][]byte{nil, {0x00}, bytes.Repeat([]byte{0x02}, 8)}
 
@@ -64,11 +60,7 @@ func FuzzSchemaParse(f *testing.F) {
 }
 
 func FuzzDecoderMemory(f *testing.F) {
-	nulls := make([]string, 100)
-	for i := range nulls {
-		nulls[i] = fmt.Sprintf(`{"name":"n%d","type":"null"}`, i)
-	}
-	nullRecord := `{"type":"record","name":"Z","fields":[` + strings.Join(nulls, ",") + `]}`
+	nullRecord := `{"type":"record","name":"Z","fields":[` + numbered(100, `{"name":"n%d","type":"null"}`) + `]}`
 	million := []byte{0x80, 0x80, 0x80, 0x01}
 
 	f.Add(`{"type":"array","items":`+nullRecord+`}`, append(slices.Clone(million), 0x00))
@@ -79,7 +71,6 @@ func FuzzDecoderMemory(f *testing.F) {
 	f.Add(`{"type":"record","name":"S","fields":[{"name":"d","type":`+avro.DAGSchema(8, `"null"`)+`},{"name":"s","type":"S"}]}`, []byte{})
 	f.Add(`{"type":"record","name":"R","fields":[{"name":"a","type":"long"},{"name":"b","type":{"type":"array","items":"string"}}]}`, []byte{0x02, 0x04, 0x02, 'x', 0x02, 'y', 0x00})
 
-	// Decoding must use memory in step with its input and schema: a few bytes may not build much more.
 	api := avro.Config{DisableCaching: true, MaxValuesWithoutInput: 1024}.Freeze()
 
 	f.Fuzz(func(t *testing.T, schemaJSON string, payload []byte) {

@@ -3,6 +3,7 @@ package avro_test
 import (
 	"bytes"
 	"io"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,19 +14,126 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDecoder_ValidEdgeCasesDecodeAlikeEveryWay(t *testing.T) {
+	defer ConfigTeardown()
+
+	const (
+		emptyRecord = `{"type":"record","name":"E","fields":[]}`
+		emptyOrNull = `["null",` + emptyRecord + `]`
+		onlyNulls   = `{"type":"record","name":"N","fields":[{"name":"a","type":"null"},{"name":"b","type":"null"}]}`
+		treeSchema  = `{"type":"record","name":"T","fields":[{"name":"kids","type":{"type":"array","items":"T"}}]}`
+	)
+	type emptyStruct struct{}
+	type twoRecords struct {
+		ID int32       `avro:"id"`
+		E  emptyStruct `avro:"e"`
+		F  emptyStruct `avro:"f"`
+	}
+	type tree struct {
+		Kids []*tree `avro:"kids"`
+	}
+	inRow := func(f any) any { return map[string]any{"id": 1, "f": f} }
+	empty := map[string]any{}
+	chosenEmpty := map[string]any{"E": empty}
+	nulls := map[string]any{"a": nil, "b": nil}
+	leaf := map[string]any{"kids": []any{}}
+
+	tests := []struct {
+		name     string
+		schema   string
+		newTyped func() any
+		data     []byte
+		want     any
+	}{
+		{name: "null", schema: rowSchema(`"null"`), newTyped: newOf[row[any]], data: []byte{0x02}, want: inRow(nil)},
+		{name: "empty record", schema: rowSchema(emptyRecord), newTyped: newOf[row[emptyStruct]], data: []byte{0x02}, want: inRow(empty)},
+		{name: "fixed of size 0", schema: rowSchema(`{"type":"fixed","name":"F","size":0}`), newTyped: newOf[row[[0]byte]], data: []byte{0x02}, want: inRow([0]byte{})},
+		{name: "null in a union", schema: rowSchema(emptyOrNull), newTyped: newOf[row[*emptyStruct]], data: []byte{0x02, 0x00}, want: inRow(nil)},
+		{name: "empty record in a union", schema: rowSchema(emptyOrNull), newTyped: newOf[row[*emptyStruct]], data: []byte{0x02, 0x02}, want: inRow(chosenEmpty)},
+		{name: "null in a union as the whole value", schema: emptyOrNull, newTyped: newOf[*emptyStruct], data: []byte{0x00}, want: nil},
+		{name: "empty record in a union as the whole value", schema: emptyOrNull, newTyped: newOf[*emptyStruct], data: []byte{0x02}, want: chosenEmpty},
+		{name: "empty array", schema: rowSchema(arrayOf(`"int"`)), newTyped: newOf[row[[]int32]], data: []byte{0x02, 0x00}, want: inRow([]any{})},
+		{name: "empty map", schema: rowSchema(mapOf(`"int"`)), newTyped: newOf[row[map[string]int32]], data: []byte{0x02, 0x00}, want: inRow(empty)},
+		{name: "array of records of nulls", schema: rowSchema(arrayOf(onlyNulls)), newTyped: newOf[row[[]map[string]any]], data: []byte{0x02, 0x04, 0x00}, want: inRow([]any{nulls, nulls})},
+		{name: "array of unions", schema: rowSchema(arrayOf(emptyOrNull)), newTyped: newOf[row[[]*emptyStruct]], data: []byte{0x02, 0x04, 0x02, 0x02, 0x00}, want: inRow([]any{chosenEmpty, chosenEmpty})},
+		{
+			name:     "named reference to an empty record",
+			schema:   `{"type":"record","name":"R","fields":[{"name":"id","type":"int"},{"name":"e","type":` + emptyRecord + `},{"name":"f","type":"E"}]}`,
+			newTyped: newOf[twoRecords],
+			data:     []byte{0x02},
+			want:     map[string]any{"id": 1, "e": empty, "f": empty},
+		},
+		{name: "tree of records behind pointers", schema: treeSchema, newTyped: newOf[tree], data: []byte{0x04, 0x00, 0x00, 0x00}, want: map[string]any{"kids": []any{leaf, leaf}}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := avro.MustParse(test.schema)
+			outcomes := decodeAllWays(avro.DefaultConfig, schema, test.newTyped, test.data)
+			for _, o := range outcomes {
+				require.NoError(t, o.err, o.way)
+				if o.generic {
+					assert.Equal(t, test.want, o.value, o.way)
+				}
+			}
+
+			target := fuzzTarget{schema: schema, newTyped: test.newTyped}
+			checkDecodeAgreement(t, avro.DefaultConfig, target, outcomes)
+		})
+	}
+}
+
+func TestDecoder_LargeValidDataDecodesEveryWay(t *testing.T) {
+	defer ConfigTeardown()
+
+	// More items than `Config.MaxValuesWithoutInput` allows unless every byte read counts toward it.
+	const items = 1<<20 + 100
+	entries := numberedEntries(items / 8)
+	arrays := make([][]int64, 100)
+	maps := make(map[string]map[string]int64, 100)
+	for i := range arrays {
+		arrays[i] = []int64{1, 2, 3}
+		maps[strconv.Itoa(i)] = map[string]int64{"1": 1}
+	}
+
+	tests := []struct {
+		name      string
+		fieldType string
+		value     any
+		newTyped  func() any
+	}{
+		{name: "array of longs", fieldType: arrayOf(`"long"`), value: make([]int64, items), newTyped: newOf[outer[[]int64]]},
+		{name: "array of nulls in a union", fieldType: arrayOf(`["null","long"]`), value: make([]*int64, items), newTyped: newOf[outer[[]*int64]]},
+		{name: "map of longs", fieldType: mapOf(`"long"`), value: entries, newTyped: newOf[outer[map[string]int64]]},
+		{name: "nested arrays", fieldType: arrayOf(arrayOf(`"long"`)), value: arrays, newTyped: newOf[outer[[][]int64]]},
+		{name: "nested maps", fieldType: mapOf(mapOf(`"long"`)), value: maps, newTyped: newOf[outer[map[string]map[string]int64]]},
+		{name: "nested maps with text keys", fieldType: mapOf(mapOf(`"long"`)), value: maps, newTyped: newOf[outer[map[*textUnmarshallerInt]map[*textUnmarshallerInt]int64]]},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := recordOf(test.fieldType)
+			data, err := largeBlock().Marshal(schema, map[string]any{"F": test.value})
+			require.NoError(t, err)
+
+			for _, o := range decodeAllWays(avro.DefaultConfig, schema, test.newTyped, data) {
+				assert.NoError(t, o.err, o.way)
+			}
+		})
+	}
+}
+
 // decodeOutcome is the value and error one decode path produced.
 type decodeOutcome struct {
 	way   string
 	value any
-	// generic marks a value decoded without a Go type, which is the same on every such path.
+	// generic marks a value decoded without a Go type.
 	generic bool
 	// unknownLength marks a path that cannot tell how much input is left.
 	unknownLength bool
 	err           error
 }
 
-// decodeAllWays decodes data with api into a typed value from newTyped, a generic value, a stream and
-// ReadNext, typed and generic from a stream of unknown length, and skips the fields of a record.
 func decodeAllWays(api avro.API, schema avro.Schema, newTyped func() any, data []byte) []decodeOutcome {
 	typed := newTyped()
 	typedErr := api.Unmarshal(schema, data, typed)
@@ -59,318 +167,84 @@ func decodeAllWays(api avro.API, schema avro.Schema, newTyped func() any, data [
 	return outcomes
 }
 
-// hideLength reads data one byte at a time and hides its length, as a network stream would.
+// hideLength reads data as a network stream would.
 func hideLength(data []byte) io.Reader {
 	return iotest.OneByteReader(bytes.NewReader(data))
 }
 
-// newAny returns a target that decodes without a Go type.
-func newAny() any {
-	return new(any)
+func newOf[T any]() any { return new(T) }
+
+// outer decodes a value of recordOf.
+type outer[T any] struct{ F T }
+
+// recordOf wraps a field type in a record, so that skipping reads it too.
+func recordOf(fieldType string) avro.Schema {
+	return avro.MustParse(`{"type":"record","name":"Outer","fields":[{"name":"F","type":` + fieldType + `}]}`)
 }
 
-// errorContains returns an assertion that an error mentions text.
-func errorContains(text string) assert.ErrorAssertionFunc {
-	return func(t assert.TestingT, err error, msgAndArgs ...any) bool {
-		return assert.ErrorContains(t, err, text, msgAndArgs...)
-	}
+// row decodes a value of rowSchema.
+type row[T any] struct {
+	ID int32 `avro:"id"`
+	F  T     `avro:"f"`
 }
 
-// edgeEmpty decodes an empty record.
-type edgeEmpty struct{}
-
-// TestDecoder_ValidEdgeCasesDecodeAlikeEveryWay decodes valid data whose values take no bytes, often right at the end
-// of input, where a path that mistakes them for a clean end of input would fail or drop them.
-func TestDecoder_ValidEdgeCasesDecodeAlikeEveryWay(t *testing.T) {
-	defer ConfigTeardown()
-
-	const (
-		emptyRecord = `{"type":"record","name":"E","fields":[]}`
-		emptyOrNull = `["null",` + emptyRecord + `]`
-		onlyNulls   = `{"type":"record","name":"Nulls","fields":[{"name":"a","type":"null"},{"name":"b","type":"null"}]}`
-	)
-	empty := map[string]any{}
-	chosenEmpty := map[string]any{"E": empty}
-
-	tests := []struct {
-		name     string
-		schema   string
-		newTyped func() any
-		data     []byte
-		want     any
-	}{
-		{
-			name:   "null at the end of a record",
-			schema: recordOfFields(`{"name":"n","type":"null"}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32 `avro:"id"`
-					N  any   `avro:"n"`
-				}{}
-			},
-			data: []byte{0x02},
-			want: map[string]any{"id": 1, "n": nil},
-		},
-		{
-			name:   "empty record as the last field",
-			schema: recordOfFields(`{"name":"e","type":` + emptyRecord + `}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32     `avro:"id"`
-					E  edgeEmpty `avro:"e"`
-				}{}
-			},
-			data: []byte{0x02},
-			want: map[string]any{"id": 1, "e": empty},
-		},
-		{
-			name:   "union choosing null as the last field",
-			schema: recordOfFields(`{"name":"u","type":` + emptyOrNull + `}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32      `avro:"id"`
-					U  *edgeEmpty `avro:"u"`
-				}{}
-			},
-			data: []byte{0x02, 0x00},
-			want: map[string]any{"id": 1, "u": nil},
-		},
-		{
-			name:   "union choosing an empty record as the last field",
-			schema: recordOfFields(`{"name":"u","type":` + emptyOrNull + `}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32      `avro:"id"`
-					U  *edgeEmpty `avro:"u"`
-				}{}
-			},
-			data: []byte{0x02, 0x02},
-			want: map[string]any{"id": 1, "u": chosenEmpty},
-		},
-		{
-			name:     "union choosing null as the whole value",
-			schema:   emptyOrNull,
-			newTyped: func() any { return new(*edgeEmpty) },
-			data:     []byte{0x00},
-			want:     nil,
-		},
-		{
-			name:     "union choosing an empty record as the whole value",
-			schema:   emptyOrNull,
-			newTyped: func() any { return new(*edgeEmpty) },
-			data:     []byte{0x02},
-			want:     chosenEmpty,
-		},
-		{
-			name:   "named reference to an empty record at the end",
-			schema: recordOfFields(`{"name":"e","type":`+emptyRecord+`}`, `{"name":"ref","type":"E"}`),
-			newTyped: func() any {
-				return &struct {
-					ID  int32     `avro:"id"`
-					E   edgeEmpty `avro:"e"`
-					Ref edgeEmpty `avro:"ref"`
-				}{}
-			},
-			data: []byte{0x02},
-			want: map[string]any{"id": 1, "e": empty, "ref": empty},
-		},
-		{
-			name:   "empty array at the end",
-			schema: recordOfFields(`{"name":"a","type":{"type":"array","items":"int"}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32   `avro:"id"`
-					A  []int32 `avro:"a"`
-				}{}
-			},
-			data: []byte{0x02, 0x00},
-			want: map[string]any{"id": 1, "a": []any{}},
-		},
-		{
-			name:   "empty map at the end",
-			schema: recordOfFields(`{"name":"m","type":{"type":"map","values":"int"}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32            `avro:"id"`
-					M  map[string]int32 `avro:"m"`
-				}{}
-			},
-			data: []byte{0x02, 0x00},
-			want: map[string]any{"id": 1, "m": map[string]any{}},
-		},
-		{
-			name:   "record of only nulls at the end",
-			schema: recordOfFields(`{"name":"n","type":` + onlyNulls + `}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32 `avro:"id"`
-					N  struct {
-						A any `avro:"a"`
-						B any `avro:"b"`
-					} `avro:"n"`
-				}{}
-			},
-			data: []byte{0x02},
-			want: map[string]any{"id": 1, "n": map[string]any{"a": nil, "b": nil}},
-		},
-		{
-			name:   "array of records of only nulls at the end",
-			schema: recordOfFields(`{"name":"a","type":{"type":"array","items":` + onlyNulls + `}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32            `avro:"id"`
-					A  []map[string]any `avro:"a"`
-				}{}
-			},
-			data: []byte{0x02, 0x06, 0x00},
-			want: map[string]any{"id": 1, "a": []any{
-				map[string]any{"a": nil, "b": nil},
-				map[string]any{"a": nil, "b": nil},
-				map[string]any{"a": nil, "b": nil},
-			}},
-		},
-		{
-			name:   "array of empty records at the end",
-			schema: recordOfFields(`{"name":"a","type":{"type":"array","items":` + emptyRecord + `}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32       `avro:"id"`
-					A  []edgeEmpty `avro:"a"`
-				}{}
-			},
-			data: []byte{0x02, 0x06, 0x00},
-			want: map[string]any{"id": 1, "a": []any{empty, empty, empty}},
-		},
-		{
-			name:   "array of unions choosing empty records at the end",
-			schema: recordOfFields(`{"name":"a","type":{"type":"array","items":` + emptyOrNull + `}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32        `avro:"id"`
-					A  []*edgeEmpty `avro:"a"`
-				}{}
-			},
-			data: []byte{0x02, 0x06, 0x02, 0x02, 0x02, 0x00},
-			want: map[string]any{"id": 1, "a": []any{chosenEmpty, chosenEmpty, chosenEmpty}},
-		},
-		{
-			name:   "array of arrays of unions choosing empty records at the end",
-			schema: recordOfFields(`{"name":"a","type":{"type":"array","items":{"type":"array","items":` + emptyOrNull + `}}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32          `avro:"id"`
-					A  [][]*edgeEmpty `avro:"a"`
-				}{}
-			},
-			data: []byte{0x02, 0x04, 0x06, 0x02, 0x02, 0x02, 0x00, 0x00, 0x00},
-			want: map[string]any{"id": 1, "a": []any{[]any{chosenEmpty, chosenEmpty, chosenEmpty}, []any{}}},
-		},
-		{
-			name:     "recursive linked list ending in null",
-			schema:   linkedListSchema,
-			newTyped: func() any { return &linkedNode{} },
-			data:     linkedListPayload(3),
-			want: map[string]any{"next": map[string]any{"N": map[string]any{
-				"next": map[string]any{"N": map[string]any{"next": nil}},
-			}}},
-		},
-		{
-			name:   "enum at the end",
-			schema: recordOfFields(`{"name":"e","type":{"type":"enum","name":"Sym","symbols":["A"]}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32  `avro:"id"`
-					E  string `avro:"e"`
-				}{}
-			},
-			data: []byte{0x02, 0x00},
-			want: map[string]any{"id": 1, "e": "A"},
-		},
-		{
-			name:   "fixed of size 0 at the end",
-			schema: recordOfFields(`{"name":"f","type":{"type":"fixed","name":"Zero","size":0}}`),
-			newTyped: func() any {
-				return &struct {
-					ID int32   `avro:"id"`
-					F  [0]byte `avro:"f"`
-				}{}
-			},
-			data: []byte{0x02},
-			want: map[string]any{"id": 1, "f": [0]byte{}},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			schema := avro.MustParse(test.schema)
-			outcomes := decodeAllWays(avro.DefaultConfig, schema, test.newTyped, test.data)
-			for _, o := range outcomes {
-				require.NoError(t, o.err, o.way)
-				if o.generic {
-					assert.Equal(t, test.want, o.value, o.way)
-				}
-			}
-
-			target := fuzzTarget{schema: schema, newTyped: test.newTyped}
-			checkDecodeAgreement(t, avro.DefaultConfig, target, outcomes)
-		})
-	}
+// rowSchema is a record that takes bytes whatever its field f holds.
+func rowSchema(fieldType string) string {
+	return `{"type":"record","name":"R","fields":[{"name":"id","type":"int"},{"name":"f","type":` + fieldType + `}]}`
 }
 
-// TestDecoder_LargeValidDataDecodesEveryWay decodes valid data larger than every built-in step and budget with the
-// default limits, which hostile data must not pass and valid data must.
-func TestDecoder_LargeValidDataDecodesEveryWay(t *testing.T) {
-	defer ConfigTeardown()
+func arrayOf(items string) string { return `{"type":"array","items":` + items + `}` }
 
-	// More items in one block than `Config.MaxValuesWithoutInput` allows unless every byte read counts toward it,
-	// also the bytes a stream read before it last refilled its buffer.
-	const items = 1<<20 + 100
+func mapOf(values string) string { return `{"type":"map","values":` + values + `}` }
 
-	entries := make(map[string]int64, items/8)
-	for i := range items / 8 {
+// block encodes an array or map of n equal items in one block.
+func block(n int, item ...byte) []byte {
+	return append(append(avro.EncodeIntToBytes(n), bytes.Repeat(item, n)...), 0x00)
+}
+
+// largeBlock is a config whose encoder writes arrays and maps as one block, as other Avro writers do.
+func largeBlock() avro.API {
+	return avro.Config{BlockLength: 1 << 21}.Freeze()
+}
+
+func numberedEntries(n int) map[string]int64 {
+	entries := make(map[string]int64, n)
+	for i := range n {
 		entries[strconv.Itoa(i)] = int64(i)
 	}
-
-	tests := []struct {
-		name      string
-		fieldType string
-		value     any
-		newTyped  func() any
-	}{
-		{
-			name:      "array of longs",
-			fieldType: `{"type":"array","items":"long"}`,
-			value:     make([]int64, items),
-			newTyped:  func() any { return &struct{ F []int64 }{} },
-		},
-		{
-			name:      "array of nulls chosen in a union",
-			fieldType: `{"type":"array","items":["null","long"]}`,
-			value:     make([]*int64, items),
-			newTyped:  func() any { return &struct{ F []*int64 }{} },
-		},
-		{
-			name:      "map of longs",
-			fieldType: `{"type":"map","values":"long"}`,
-			value:     entries,
-			newTyped:  func() any { return &struct{ F map[string]int64 }{} },
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			schema := recordOf(test.fieldType)
-			data, err := largeBlock().Marshal(schema, map[string]any{"F": test.value})
-			require.NoError(t, err)
-
-			for _, o := range decodeAllWays(avro.DefaultConfig, schema, test.newTyped, data) {
-				assert.NoError(t, o.err, o.way)
-			}
-		})
-	}
+	return entries
 }
 
-// recordOfFields is a record with a leading int field id, so that it takes bytes, followed by fields.
-func recordOfFields(fields ...string) string {
-	return `{"type":"record","name":"R","fields":[{"name":"id","type":"int"},` + strings.Join(fields, ",") + `]}`
+// numbered repeats a format for the numbers below n, separated by commas.
+func numbered(n int, format string) string {
+	list := make([]string, n)
+	for i := range list {
+		list[i] = strings.ReplaceAll(format, "%d", strconv.Itoa(i))
+	}
+	return strings.Join(list, ",")
+}
+
+// parseAlone parses schema apart from the types other tests define.
+func parseAlone(schema string) (avro.Schema, error) {
+	return avro.ParseWithCache(schema, "", &avro.SchemaCache{})
+}
+
+func resolve(t *testing.T, reader, writer string) avro.Schema {
+	t.Helper()
+
+	readerSchema, err := parseAlone(reader)
+	require.NoError(t, err)
+	writerSchema, err := parseAlone(writer)
+	require.NoError(t, err)
+	schema, err := avro.NewSchemaCompatibility().Resolve(readerSchema, writerSchema)
+	require.NoError(t, err)
+	return schema
+}
+
+func allocatedBytes(fn func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	fn()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
 }

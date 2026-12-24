@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 	"testing"
-	"testing/iotest"
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/stretchr/testify/assert"
@@ -306,49 +305,45 @@ func TestUnmarshal_HugeMapBlockDoesNotPanic(t *testing.T) {
 	assert.ErrorContains(t, err, "Config.MaxMapAllocSize")
 }
 
-// availableNowReader reports as its Len only the bytes available right now, which is not the remaining input.
-type availableNowReader struct {
-	io.Reader
-}
-
-func (availableNowReader) Len() int { return 0 }
-
 func TestDecoder_ArrayCountIsCheckedAgainstTheWholeRemainingInput(t *testing.T) {
 	// A one-byte buffer leaves almost all of the input in the reader.
 	avro.DefaultConfig = avro.Config{ReadBufSize: 1}.Freeze()
 	defer ConfigTeardown()
 
-	schema := avro.MustParse(`{"type":"array","items":"int"}`)
-	data := []byte{0x06, 0x00, 0x02, 0x04, 0x00}
+	data := block(3, 0x02)
 	forged := avro.EncodeIntToBytes(1_000_000)
+	const tooMany = "block count exceeds remaining input"
 
 	tests := []struct {
 		name    string
 		reader  io.Reader
-		wantErr bool
+		wantErr string
 	}{
 		{name: "bytes reader", reader: bytes.NewReader(data)},
-		{name: "stream", reader: iotest.OneByteReader(bytes.NewReader(data))},
+		{name: "stream", reader: hideLength(data)},
 		{name: "reader whose Len is not the remaining input", reader: availableNowReader{bytes.NewReader(data)}},
-		{name: "forged count from bytes reader", reader: bytes.NewReader(forged), wantErr: true},
-		{name: "forged count from bytes buffer", reader: bytes.NewBuffer(forged), wantErr: true},
-		{name: "forged count from strings reader", reader: strings.NewReader(string(forged)), wantErr: true},
+		{name: "forged count from bytes reader", reader: bytes.NewReader(forged), wantErr: tooMany},
+		{name: "forged count from bytes buffer", reader: bytes.NewBuffer(forged), wantErr: tooMany},
+		{name: "forged count from strings reader", reader: strings.NewReader(string(forged)), wantErr: tooMany},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			dec := avro.NewDecoderForSchema(schema, test.reader)
-
 			var got []int
-			err := dec.Decode(&got)
+			err := avro.NewDecoderForSchema(avro.MustParse(arrayOf(`"int"`)), test.reader).Decode(&got)
 
-			if test.wantErr {
+			if test.wantErr != "" {
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-				assert.ErrorContains(t, err, "block count exceeds remaining input")
+				assert.ErrorContains(t, err, test.wantErr)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, []int{0, 1, 2}, got)
+			assert.Equal(t, []int{1, 1, 1}, got)
 		})
 	}
 }
+
+// availableNowReader reports as its Len only the bytes available right now.
+type availableNowReader struct{ io.Reader }
+
+func (availableNowReader) Len() int { return 0 }
