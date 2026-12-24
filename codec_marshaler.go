@@ -2,6 +2,11 @@ package avro
 
 import (
 	"encoding"
+	"errors"
+	"math/big"
+	"reflect"
+	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/modern-go/reflect2"
@@ -45,23 +50,71 @@ type textMarshalerCodec struct {
 }
 
 func (c textMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
-	obj := c.typ.UnsafeIndirect(ptr)
-	if reflect2.IsNil(obj) {
-		ptrType := c.typ.(*reflect2.UnsafePtrType)
-		newPtr := ptrType.Elem().UnsafeNew()
-		*(*unsafe.Pointer)(ptr) = newPtr
-		obj = c.typ.UnsafeIndirect(ptr)
-	}
-	unmarshaler := obj.(encoding.TextUnmarshaler)
-	b := r.ReadBytes()
-	err := unmarshaler.UnmarshalText(b)
-	if err != nil {
-		r.ReportError("textMarshalerCodec", err.Error())
+	if unmarshaler := r.textUnmarshalerAt(c.typ, ptr); unmarshaler != nil {
+		r.unmarshalText("textMarshalerCodec", unmarshaler, r.ReadBytes())
 	}
 }
 
+// textUnmarshalerAt returns the unmarshaler at ptr, creating what a nil pointer points to, or nil with an error set.
+func (r *Reader) textUnmarshalerAt(typ reflect2.Type, ptr unsafe.Pointer) encoding.TextUnmarshaler {
+	obj := valueAt(typ, ptr)
+	if reflect2.IsNil(obj) {
+		if typ.Kind() != reflect.Pointer {
+			r.ReportError("decode text", "cannot decode into nil "+typ.String())
+			return nil
+		}
+		elem := typ.Type1().Elem()
+		if !r.chargeMemory(int(elem.Size())) {
+			return nil
+		}
+		*(*unsafe.Pointer)(ptr) = reflect.New(elem).UnsafePointer()
+		obj = valueAt(typ, ptr)
+	}
+	return obj.(encoding.TextUnmarshaler)
+}
+
+func (r *Reader) unmarshalText(op string, unmarshaler encoding.TextUnmarshaler, text []byte) bool {
+	if r.Error != nil || !r.chargeMemory(len(text)) {
+		return false
+	}
+	// A type that embeds a big.Rat has its methods too.
+	if _, isRat := unmarshaler.(interface{ SetFrac64(a, b int64) *big.Rat }); isRat && isCostlyRat(string(text)) {
+		r.ReportError(op, "number is too long or its exponent too large")
+		return false
+	}
+	if err := unmarshaler.UnmarshalText(text); err != nil {
+		r.ReportError(op, err.Error())
+		return false
+	}
+	return true
+}
+
+const (
+	// maxRatExponent and maxRatLength bound a text that decodes into a big.Rat, which holds all digits the text stands for
+	// and takes time that grows with the square of its length.
+	maxRatExponent = 1000
+
+	maxRatLength = 10_000
+)
+
+func isCostlyRat(text string) bool {
+	if len(text) > maxRatLength {
+		return true
+	}
+	marks := "eEpP"
+	if digits := strings.TrimLeft(text, "+-"); strings.HasPrefix(digits, "0x") || strings.HasPrefix(digits, "0X") {
+		marks = "pP"
+	}
+	i := strings.LastIndexAny(text, marks)
+	if i < 0 {
+		return false
+	}
+	exponent, err := strconv.Atoi(strings.ReplaceAll(text[i+1:], "_", ""))
+	return errors.Is(err, strconv.ErrRange) || exponent > maxRatExponent || exponent < -maxRatExponent
+}
+
 func (c textMarshalerCodec) Encode(ptr unsafe.Pointer, w *Writer) {
-	obj := c.typ.UnsafeIndirect(ptr)
+	obj := valueAt(c.typ, ptr)
 	if c.typ.IsNullable() && reflect2.IsNil(obj) {
 		w.WriteBytes(nil)
 		return
@@ -80,7 +133,7 @@ type textAppenderCodec struct {
 }
 
 func (c textAppenderCodec) Encode(ptr unsafe.Pointer, w *Writer) {
-	obj := c.typ.UnsafeIndirect(ptr)
+	obj := valueAt(c.typ, ptr)
 	if c.typ.IsNullable() && reflect2.IsNil(obj) {
 		w.WriteBytes(nil)
 		return

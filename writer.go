@@ -25,6 +25,7 @@ type Writer struct {
 	out     io.Writer
 	buf     []byte
 	scratch []byte
+	depth   int
 	Error   error
 }
 
@@ -45,6 +46,14 @@ func NewWriter(out io.Writer, bufSize int, opts ...WriterFunc) *Writer {
 func (w *Writer) Reset(out io.Writer) {
 	w.out = out
 	w.buf = w.buf[:0]
+}
+
+func (w *Writer) enterNested(levels int) bool {
+	return openNested(&w.depth, levels, w.cfg.getMaxDepth(), &w.Error, "encode")
+}
+
+func (w *Writer) leaveNested(levels int) {
+	w.depth -= levels
 }
 
 // Buffered returns the number of buffered bytes.

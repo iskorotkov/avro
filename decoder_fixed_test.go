@@ -3,9 +3,13 @@ package avro_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"math"
 	"math/big"
+	"reflect"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/stretchr/testify/assert"
@@ -156,4 +160,102 @@ func TestDecoder_FixedUint64_Simple(t *testing.T) {
 	err = dec.Decode(&got)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(256), got)
+}
+
+func TestEncoderDecoder_FixedWithoutTarget(t *testing.T) {
+	defer ConfigTeardown()
+
+	const longestArray = 64 << 10
+	array := reflect.New(reflect.ArrayOf(longestArray, reflect.TypeFor[byte]())).Elem()
+	array.Index(0).SetUint(7)
+	slice := make([]byte, longestArray+1)
+	slice[0] = 7
+
+	for _, value := range []any{array.Interface(), slice} {
+		size := reflect.ValueOf(value).Len()
+		fixed := fmt.Sprintf(`{"type":"fixed","name":"F","size":%d}`, size)
+		def := `"\u0007` + strings.Repeat(`\u0000`, size-1) + `"`
+
+		tests := []struct {
+			name   string
+			schema string
+			want   any
+		}{
+			{name: "alone", schema: fixed, want: value},
+			{name: "array", schema: arrayOf(fixed), want: []any{value, value}},
+			{name: "map", schema: mapOf(fixed), want: map[string]any{"k": value}},
+			{name: "union", schema: `["null",` + fixed + `]`, want: map[string]any{"F": value}},
+			{name: "record", schema: `{"type":"record","name":"R","fields":[{"name":"f","type":` + fixed + `}]}`, want: map[string]any{"f": value}},
+		}
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s of %d bytes", test.name, size), func(t *testing.T) {
+				schema := avro.MustParse(test.schema)
+				data, err := avro.Marshal(schema, test.want)
+				require.NoError(t, err)
+
+				var got any
+				require.NoError(t, avro.Unmarshal(schema, data, &got))
+				var streamed any
+				dec := avro.NewDecoderForSchema(schema, iotest.HalfReader(bytes.NewReader(data)))
+				require.NoError(t, dec.Decode(&streamed))
+				r := avro.NewReader(bytes.NewReader(data), 512)
+				next := r.ReadNext(schema)
+				require.NoError(t, r.Error)
+
+				assert.True(t, reflect.DeepEqual(test.want, got), "Unmarshal")
+				assert.True(t, reflect.DeepEqual(test.want, streamed), "Decoder")
+				assert.True(t, reflect.DeepEqual(test.want, next), "ReadNext")
+			})
+		}
+
+		t.Run(fmt.Sprintf("default of %d bytes", size), func(t *testing.T) {
+			reader := `{"type":"record","name":"R","fields":[{"name":"f","type":` + fixed + `,"default":` + def + `}]}`
+
+			var got any
+			require.NoError(t, avro.Unmarshal(resolve(t, reader, `{"type":"record","name":"R","fields":[]}`), nil, &got))
+
+			assert.True(t, reflect.DeepEqual(map[string]any{"f": value}, got))
+		})
+	}
+}
+
+func TestEncoderDecoder_FixedBytes(t *testing.T) {
+	defer ConfigTeardown()
+
+	const fixed = `{"type":"fixed","name":"F","size":3}`
+	abc := []byte("abc")
+	tests := []struct {
+		name    string
+		schema  string
+		v       any
+		data    []byte
+		wantErr string
+	}{
+		{name: "bytes", schema: fixed, v: abc, data: abc},
+		{name: "nullable bytes", schema: `["null",` + fixed + `]`, v: abc, data: []byte("\x02abc")},
+		{name: "null", schema: `["null",` + fixed + `]`, v: []byte(nil), data: []byte{0x00}},
+		{name: "array of bytes", schema: arrayOf(fixed), v: [][]byte{abc}, data: []byte("\x01\x06abc\x00")},
+		{name: "too short", schema: fixed, v: []byte{1, 2}, wantErr: "cannot encode 2 bytes as Avro fixed, size=3"},
+		{name: "too long", schema: fixed, v: []byte{1, 2, 3, 4}, wantErr: "cannot encode 4 bytes as Avro fixed, size=3"},
+		{name: "nil", schema: fixed, v: []byte(nil), wantErr: "cannot encode 0 bytes as Avro fixed, size=3"},
+		{name: "slice of ints", schema: fixed, v: []int{1, 2, 3}, wantErr: "is unsupported for Avro fixed"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := avro.MustParse(test.schema)
+
+			data, err := avro.Marshal(schema, test.v)
+
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.data, data)
+			got := reflect.New(reflect.TypeOf(test.v))
+			require.NoError(t, avro.Unmarshal(schema, data, got.Interface()))
+			assert.Equal(t, test.v, got.Elem().Interface())
+			assert.ErrorIs(t, avro.Unmarshal(schema, data[:len(data)-1], got.Interface()), io.ErrUnexpectedEOF)
+		})
+	}
 }

@@ -612,3 +612,65 @@ func TestDecoder_SkipFixed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, TestPartialRecord{B: "foo"}, got)
 }
+
+func TestDecoder_SkipsWhatTheWriterWrote(t *testing.T) {
+	defer ConfigTeardown()
+
+	schemaOf := func(typ string) string {
+		return `{"type":"record","name":"R","fields":[{"name":"f","type":` + typ + `},{"name":"last","type":"string"}]}`
+	}
+	tests := []struct {
+		name           string
+		writer, reader string
+		data           []byte
+	}{
+		{
+			name:   "field added with a default",
+			writer: `{"type":"record","name":"F","fields":[{"name":"a","type":"string"}]}`,
+			reader: `{"type":"record","name":"F","fields":[{"name":"a","type":"string"},{"name":"b","type":"string","default":"b"}]}`,
+			data:   []byte{0x02, 'a'},
+		},
+		{name: "promoted number", writer: `"int"`, reader: `"double"`, data: []byte{0x0E}},
+		{name: "promoted items", writer: arrayOf(`"int"`), reader: arrayOf(`"float"`), data: block(2, 0x02)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var got struct {
+				Last string `avro:"last"`
+			}
+			require.NoError(t, avro.Unmarshal(resolve(t, schemaOf(test.reader), schemaOf(test.writer)), append(test.data, 0x04, 'o', 'k'), &got))
+
+			assert.Equal(t, "ok", got.Last)
+		})
+	}
+}
+
+func TestDecoder_SkipTruncatedDAGStopsAtFirstError(t *testing.T) {
+	defer ConfigTeardown()
+
+	type second struct {
+		B *second `avro:"b"`
+	}
+	schema := avro.DAGSchema(16, `{"type":"fixed","name":"F","size":1}`)
+	tests := []struct {
+		name string
+		got  any
+	}{
+		{name: "every field skipped", got: &struct{}{}},
+		{name: "first field of every record skipped", got: &second{}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reader := newCountingReader([]byte{0x02})
+			dec, err := avro.NewDecoder(schema, reader)
+			require.NoError(t, err)
+
+			err = decodeWithTimeout(t, dec, test.got)
+
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			assert.Less(t, reader.getCallCount(), int64(10))
+		})
+	}
+}

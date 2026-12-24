@@ -3,6 +3,7 @@ package avro_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"math"
 	"strconv"
 	"testing"
@@ -346,4 +347,26 @@ func TestDecoder_MapInvalidKeyType(t *testing.T) {
 	err := dec.Decode(&got)
 
 	assert.Error(t, err)
+}
+
+func TestUnmarshal_MapUnmarshalerStopsAtFirstError(t *testing.T) {
+	defer ConfigTeardown()
+
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{name: "key cut short", data: []byte{0x04, 0x02, '1', 0x02, 0x80}},
+		{name: "value cut short", data: []byte{0x04, 0x02, '1', 0x02, 0x02, '2', 0x80}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var got map[*textUnmarshallerInt]int
+			err := avro.Unmarshal(avro.MustParse(mapOf(`"int"`)), test.data, &got)
+
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			assert.Len(t, got, 1)
+		})
+	}
 }

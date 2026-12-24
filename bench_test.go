@@ -120,6 +120,26 @@ func BenchmarkSuperheroGenericDecode(b *testing.B) {
 	}
 }
 
+func BenchmarkSuperheroReadNext(b *testing.B) {
+	data, err := os.ReadFile("testdata/superhero.bin")
+	if err != nil {
+		panic(err)
+	}
+
+	schema, err := avro.ParseFiles("testdata/superhero.avsc")
+	if err != nil {
+		panic(err)
+	}
+
+	r := avro.NewReader(nil, 0)
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		_ = r.Reset(data).ReadNext(schema)
+	}
+}
+
 func BenchmarkSuperheroGenericEncode(b *testing.B) {
 	schema, err := avro.ParseFiles("testdata/superhero.avsc")
 	if err != nil {
@@ -423,4 +443,65 @@ func benchmarkSkipDecode(b *testing.B, schema avro.Schema, value any) {
 	for b.Loop() {
 		_ = avro.Unmarshal(schema, data, &got)
 	}
+}
+
+func BenchmarkRecursiveRecordDecode(b *testing.B) {
+	schema := avro.MustParse(`{"type":"record","name":"N","fields":[{"name":"v","type":"long"},{"name":"next","type":["null","N"]}]}`)
+	type node struct {
+		V    int64 `avro:"v"`
+		Next *node `avro:"next"`
+	}
+	data := append(bytes.Repeat([]byte{0x02, 0x02}, 99), 0x02, 0x00)
+	if err := avro.Unmarshal(schema, data, &node{}); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		var got node
+		_ = avro.Unmarshal(schema, data, &got)
+	}
+}
+
+func BenchmarkRecursiveReadNext(b *testing.B) {
+	schema := chainedMetaSchema()
+	data := append(bytes.Repeat([]byte{0x02, 0x02}, 99), 0x02, 0x00)
+	r := avro.NewReader(nil, 0)
+	if _ = r.Reset(data).ReadNext(schema); r.Error != nil {
+		b.Fatal(r.Error)
+	}
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		_ = r.Reset(data).ReadNext(schema)
+	}
+}
+
+func BenchmarkLargeBlockDecode(b *testing.B) {
+	for _, bench := range largeBlockCases() {
+		b.Run(bench.name, func(b *testing.B) {
+			schema := avro.MustParse(bench.schema)
+			data, err := largeBlock().Marshal(schema, bench.value)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			b.ReportAllocs()
+
+			for b.Loop() {
+				_ = avro.Unmarshal(schema, data, bench.newTyped())
+			}
+		})
+	}
+}
+
+// chainedMetaSchema is a recursive list whose nodes carry a chain of 20 nested record types.
+func chainedMetaSchema() avro.Schema {
+	meta := `{"type":"record","name":"M0","fields":[{"name":"v","type":"long"}]}`
+	for i := 1; i < 20; i++ {
+		meta = fmt.Sprintf(`{"type":"record","name":"M%d","fields":[{"name":"m","type":%s}]}`, i, meta)
+	}
+	return avro.MustParse(`{"type":"record","name":"N","fields":[{"name":"meta","type":` + meta + `},{"name":"next","type":["null","N"]}]}`)
 }

@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"io"
 	"math"
+	"sync"
 
 	"github.com/golang/snappy"
 	"github.com/klauspost/compress/zstd"
@@ -91,7 +92,8 @@ type DeflateCodec struct {
 
 // Decode decodes the given bytes.
 func (c *DeflateCodec) Decode(b []byte) ([]byte, error) {
-	r := flate.NewReader(bytes.NewBuffer(b))
+	r := borrowFlateReader(b)
+	defer flateReaders.Put(r)
 
 	var src io.Reader = r
 	if c.maxDecompressed > 0 && c.maxDecompressed < math.MaxInt {
@@ -110,6 +112,16 @@ func (c *DeflateCodec) Decode(b []byte) ([]byte, error) {
 	return data, closeErr
 }
 
+var flateReaders sync.Pool
+
+func borrowFlateReader(b []byte) io.ReadCloser {
+	src := bytes.NewReader(b)
+	if r, ok := flateReaders.Get().(io.ReadCloser); ok && r.(flate.Resetter).Reset(src, nil) == nil {
+		return r
+	}
+	return flate.NewReader(src)
+}
+
 // Encode encodes the given bytes.
 func (c *DeflateCodec) Encode(b []byte) []byte {
 	data := bytes.NewBuffer(make([]byte, 0, len(b)))
@@ -120,6 +132,9 @@ func (c *DeflateCodec) Encode(b []byte) []byte {
 
 	return data.Bytes()
 }
+
+// snappyMaxExpansion is more than how many times snappy data can grow: an element of three bytes copies at most 64.
+const snappyMaxExpansion = 32
 
 // SnappyCodec is a snappy compression codec.
 type SnappyCodec struct {
@@ -133,14 +148,15 @@ func (c *SnappyCodec) Decode(b []byte) ([]byte, error) {
 		return nil, errors.New("block does not contain snappy checksum")
 	}
 
-	if c.maxDecompressed > 0 {
-		dLen, err := snappy.DecodedLen(b[:l-4])
-		if err != nil {
-			return nil, err
-		}
-		if dLen > c.maxDecompressed {
-			return nil, fmt.Errorf("snappy: claimed decoded size %d exceeds %d bytes", dLen, c.maxDecompressed)
-		}
+	dLen, err := snappy.DecodedLen(b[:l-4])
+	if err != nil {
+		return nil, err
+	}
+	if c.maxDecompressed > 0 && dLen > c.maxDecompressed {
+		return nil, fmt.Errorf("snappy: claimed decoded size %d exceeds %d bytes", dLen, c.maxDecompressed)
+	}
+	if dLen/snappyMaxExpansion > l {
+		return nil, fmt.Errorf("snappy: %d bytes cannot hold the claimed decoded size %d", l, dLen)
 	}
 
 	dst, err := snappy.Decode(nil, b[:l-4])

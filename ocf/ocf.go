@@ -83,7 +83,8 @@ func WithDecoderConfig(wCfg avro.API) DecoderFunc {
 }
 
 // WithDecoderSchemaCache sets the schema cache for the decoder.
-// If not specified, defaults to avro.DefaultSchemaCache.
+// If not specified, each decoder uses a cache of its own, so that the types a file defines
+// stay out of the schemas that the rest of the program parses.
 func WithDecoderSchemaCache(cache *avro.SchemaCache) DecoderFunc {
 	return func(cfg *decoderConfig) {
 		cfg.SchemaCache = cache
@@ -143,7 +144,7 @@ type Decoder struct {
 func NewDecoder(r io.Reader, opts ...DecoderFunc) (*Decoder, error) {
 	cfg := decoderConfig{
 		DecoderConfig: avro.DefaultConfig,
-		SchemaCache:   avro.DefaultSchemaCache,
+		SchemaCache:   &avro.SchemaCache{},
 		CodecOptions: codecOptions{
 			DeflateCompressionLevel: flate.DefaultCompression,
 		},
@@ -188,9 +189,12 @@ func (d *Decoder) Schema() avro.Schema {
 
 // HasNext determines if there is another value to read.
 func (d *Decoder) HasNext() bool {
+	if d.reader.Error != nil {
+		return false
+	}
+
 	if d.count <= 0 {
-		count := d.readBlock()
-		d.count = count
+		d.count = d.readBlock()
 	}
 
 	if d.reader.Error != nil {
@@ -208,7 +212,16 @@ func (d *Decoder) Decode(v any) error {
 
 	d.count--
 
-	return d.decoder.Decode(v)
+	err := d.decoder.Decode(v)
+	if errors.Is(err, io.EOF) {
+		err = fmt.Errorf("decoder: block holds fewer values than it counts: %w", io.ErrUnexpectedEOF)
+	}
+	if err != nil {
+		// The next value starts where this one should have ended, so nothing after it can be read.
+		d.count = 0
+		d.reader.Error = err
+	}
+	return err
 }
 
 // Error returns the last reader error.
@@ -438,7 +451,9 @@ type Encoder struct {
 // NewEncoder returns a new encoder that writes to w using schema s.
 //
 // If the writer is an existing ocf file, it will append data using the
-// existing schema.
+// existing schema, with the field defaults of s when only those differ and it has
+// all that the file has. If the existing schema is used and its defaults take more
+// than 4 KiB, it returns an error.
 func NewEncoder(s string, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 	cfg := computeEncoderConfig(opts)
 	schema, err := avro.ParseWithCache(s, "", cfg.SchemaCache)
@@ -451,7 +466,9 @@ func NewEncoder(s string, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 // NewEncoderWithSchema returns a new encoder that writes to w using schema s.
 //
 // If the writer is an existing ocf file, it will append data using the
-// existing schema.
+// existing schema, with the field defaults of schema when only those differ and it has
+// all that the file has. If the existing schema is used and its defaults take
+// more than 4 KiB, it returns an error.
 func NewEncoderWithSchema(schema avro.Schema, w io.Writer, opts ...EncoderFunc) (*Encoder, error) {
 	return newEncoder(schema, w, computeEncoderConfig(opts))
 }
@@ -468,8 +485,16 @@ func newEncoder(schema avro.Schema, w io.Writer, cfg encoderConfig) (*Encoder, e
 
 		if info.Size() > 0 {
 			reader := avro.NewReader(file, 0, avro.WithReaderConfig(cfg.EncodingConfig))
-			h, err := readHeader(reader, cfg.SchemaCache, cfg.CodecOptions)
+			cache := cfg.SchemaCache
+			if cache == avro.DefaultSchemaCache {
+				// The types the file defines stay out of the schemas that the rest of the program parses.
+				cache = &avro.SchemaCache{}
+			}
+			h, err := readHeader(reader, cache, cfg.CodecOptions)
 			if err != nil {
+				return nil, err
+			}
+			if schema, err = appendedSchema(h.Schema, schema); err != nil {
 				return nil, err
 			}
 			if err = skipToEnd(reader, h.Sync); err != nil {
@@ -481,7 +506,7 @@ func newEncoder(schema avro.Schema, w io.Writer, cfg encoderConfig) (*Encoder, e
 			e := &Encoder{
 				writer:      writer,
 				buf:         buf,
-				encoder:     cfg.EncodingConfig.NewEncoder(h.Schema, buf),
+				encoder:     cfg.EncodingConfig.NewEncoder(schema, buf),
 				sync:        h.Sync,
 				codec:       h.Codec,
 				blockLength: cfg.BlockLength,
@@ -711,10 +736,13 @@ func readHeader(reader *avro.Reader, schemaCache *avro.SchemaCache, codecOpts co
 
 func skipToEnd(reader *avro.Reader, sync [16]byte) error {
 	for {
-		count := reader.ReadLong()
+		// Only an end before the first byte of a block is the end of the file.
+		_ = reader.Peek()
 		if errors.Is(reader.Error, io.EOF) {
 			return nil
 		}
+
+		count := reader.ReadLong()
 		if count < 0 {
 			return errors.New("ocf decoder: negative record count")
 		}

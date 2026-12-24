@@ -1,10 +1,13 @@
 package avro
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"slices"
+	"strings"
 	"unsafe"
 )
 
@@ -32,6 +35,15 @@ type Reader struct {
 	head   int
 	tail   int
 	Error  error
+
+	sized lengther
+	// loaded counts the input bytes read before the bytes in buf.
+	loaded int
+	// immutable marks a buf that is never written, so strings may share its bytes.
+	immutable bool
+	// ownDecoders holds the decoders of container file data, whose schemas must not pile up in the shared cache.
+	ownDecoders map[contextKey]ValDecoder
+	limits      readerLimits
 }
 
 // NewReader creates a new Reader.
@@ -43,16 +55,39 @@ func NewReader(r io.Reader, bufSize int, opts ...ReaderFunc) *Reader {
 	for _, opt := range opts {
 		opt(reader)
 	}
+	reader.sized = sizedReader(r)
+	if _, ok := r.(inMemoryReader); ok {
+		reader.ownDecoders = map[contextKey]ValDecoder{}
+	}
 	reader.buf = make([]byte, max(0, reader.cfg.getReadBufSize()))
 	return reader
+}
+
+func sizedReader(r io.Reader) lengther {
+	switch rd := r.(type) {
+	case *bytes.Reader:
+		return rd
+	case *bytes.Buffer:
+		return rd
+	case *strings.Reader:
+		return rd
+	case inMemoryReader:
+		return rd
+	default:
+		return nil
+	}
 }
 
 // Reset resets a Reader with a new byte array attached.
 func (r *Reader) Reset(b []byte) *Reader {
 	r.reader = nil
+	r.sized = nil
 	r.buf = b
 	r.head = 0
 	r.tail = len(b)
+	r.loaded = 0
+	r.immutable = false
+	r.limits = readerLimits{}
 	return r
 }
 
@@ -86,6 +121,7 @@ func (r *Reader) loadMore() bool {
 			continue
 		}
 
+		r.loaded += r.tail
 		r.head = 0
 		r.tail = n
 		return true
@@ -226,6 +262,12 @@ func (r *Reader) ReadLong() int64 {
 		return 0
 	}
 
+	if r.head < r.tail && r.buf[r.head] < 0x80 {
+		v := int64(r.buf[r.head])
+		r.head++
+		return v>>1 ^ -(v & 1)
+	}
+
 	// Fast path: enough bytes in buffer for maximum varint size.
 	if r.tail-r.head >= maxLongBufSize {
 		var v uint64
@@ -282,14 +324,83 @@ func (r *Reader) ReadLong() int64 {
 	}
 }
 
+// readFixed reads size bytes, allocating no more than the input backs.
+func (r *Reader) readFixed(size int) []byte {
+	if !r.allowFixed(size) {
+		return nil
+	}
+	if r.remainingInput() >= 0 {
+		b := make([]byte, size)
+		r.Read(b)
+		return b
+	}
+	b := make([]byte, 0, min(size, maxBlockPreallocBytes))
+	for len(b) < size && r.Error == nil {
+		n := min(size-len(b), maxBlockPreallocBytes)
+		b = slices.Grow(b, n)[:len(b)+n]
+		r.Read(b[len(b)-n:])
+	}
+	return b
+}
+
+// allowFixed checks the size of a fixed value against the remaining input.
+func (r *Reader) allowFixed(size int) bool {
+	if rem := r.remainingInput(); rem >= 0 && size > rem {
+		r.reportTruncated("read fixed", "fixed size exceeds remaining input")
+		return false
+	}
+	return true
+}
+
+// readUnionIndex reads and checks the branch index of u, and charges the values without input of that branch.
+func (r *Reader) readUnionIndex(u *UnionSchema) (int, bool) {
+	idx := r.ReadLong()
+	if idx < 0 || idx >= int64(len(u.types)) {
+		return 0, false
+	}
+	if r.Error == nil && !r.startItem("decode union", u.branchValuesWithoutInput()[idx]) {
+		return 0, false
+	}
+	return int(idx), true
+}
+
+func (r *Reader) readEnumSymbol(enum *EnumSchema) (string, bool) {
+	idx, ok := r.readEnumIndex()
+	if !ok {
+		return "", false
+	}
+	return enum.Symbol(idx)
+}
+
+// readEnumIndex reads an enum index of at most five bytes and 32 bits, rejecting longer encodings instead of dropping bits.
+func (r *Reader) readEnumIndex() (int, bool) {
+	var v uint64
+	for i := range maxIntBufSize {
+		b := r.readByte()
+		if r.Error != nil {
+			return 0, false
+		}
+		v |= uint64(b&0x7f) << (7 * i)
+		if b&0x80 != 0 {
+			continue
+		}
+		if v > math.MaxUint32 {
+			return 0, false
+		}
+		idx := int32(uint32(v)>>1) ^ -int32(v&1)
+		return int(idx), idx >= 0
+	}
+	return 0, false
+}
+
 // ReadBytes reads Bytes from the Reader.
 func (r *Reader) ReadBytes() []byte {
-	return r.readBytes("ReadBytes", "bytes")
+	return r.readBytes("ReadBytes", "bytes", false)
 }
 
 // ReadString reads a String from the Reader.
 func (r *Reader) ReadString() string {
-	b := r.readBytes("ReadString", "string")
+	b := r.readBytes("ReadString", "string", r.immutable)
 	if len(b) == 0 {
 		return ""
 	}
@@ -297,8 +408,12 @@ func (r *Reader) ReadString() string {
 	return *(*string)(unsafe.Pointer(&b))
 }
 
-func (r *Reader) readBytes(fnName, op string) []byte {
+// readBytes reads a length-prefixed value, returning bytes of the buffer instead of a copy when share is set.
+func (r *Reader) readBytes(fnName, op string, share bool) []byte {
 	size64 := r.ReadLong()
+	if r.Error != nil {
+		return nil
+	}
 	if size64 < 0 {
 		r.ReportError(fnName, "invalid "+op+" length")
 		return nil
@@ -307,7 +422,7 @@ func (r *Reader) readBytes(fnName, op string) []byte {
 		return []byte{}
 	}
 	if maxSize := r.cfg.getMaxByteSliceSize(); maxSize > 0 && size64 > int64(maxSize) {
-		r.ReportError(fnName, "size is greater than `Config.MaxByteSliceSize`")
+		r.reportErr(fnName, ErrMaxByteSliceSize)
 		return nil
 	}
 	// MaxByteSliceSize defaults to MaxInt, so the cap above usually catches
@@ -320,6 +435,12 @@ func (r *Reader) readBytes(fnName, op string) []byte {
 
 	size := int(size64)
 
+	if share && size <= r.tail-r.head {
+		b := r.buf[r.head : r.head+size : r.head+size]
+		r.head += size
+		return b
+	}
+
 	// The bytes are entirely in the buffer and of a reasonable size.
 	// Use the byte slab.
 	if r.head+size <= r.tail && size <= r.cfg.getSlabSize() {
@@ -329,15 +450,32 @@ func (r *Reader) readBytes(fnName, op string) []byte {
 
 		_ = r.slab[size-1] // Bounds check hint to compiler.
 
-		dst := r.slab[:size]
+		dst := r.slab[:size:size]
 		r.slab = r.slab[size:]
 		copy(dst, r.buf[r.head:r.head+size])
 		r.head += size
 		return dst
 	}
 
+	if rem := r.remainingInput(); rem >= 0 && size64 > int64(rem) {
+		r.reportTruncated(fnName, op+" length exceeds remaining input")
+		return nil
+	}
+
+	// A longer claim than the default limit allows is allocated as it is read.
+	if size > defaultMaxByteSliceSize {
+		buf := r.readFixed(size)
+		if r.Error != nil {
+			return nil
+		}
+		return buf
+	}
+
 	buf := make([]byte, size)
 	r.Read(buf)
+	if r.Error != nil {
+		return nil
+	}
 	return buf
 }
 

@@ -3,6 +3,7 @@ package avro
 import (
 	"errors"
 	"reflect"
+	"sync"
 	"unsafe"
 
 	"github.com/modern-go/reflect2"
@@ -14,8 +15,11 @@ type efaceDecoder struct {
 	dec    ValDecoder
 }
 
-func newEfaceDecoder(d *decoderContext, schema Schema) *efaceDecoder {
-	typ, _ := genericReceiver(schema)
+func newEfaceDecoder(d *decoderContext, schema Schema) ValDecoder {
+	typ, err := genericReceiver(schema)
+	if err != nil {
+		return &errorDecoder{err: err}
+	}
 	dec := decoderOfType(d, schema, typ)
 
 	return &efaceDecoder{
@@ -29,6 +33,9 @@ func (d *efaceDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	pObj := (*any)(ptr)
 
 	defer func() {
+		if r.Error != nil {
+			return
+		}
 		obj, err := r.cfg.typeConverters.DecodeTypeConvert(*pObj, d.schema)
 		if err != nil && !errors.Is(err, errNoTypeConverter) {
 			r.Error = err
@@ -59,8 +66,9 @@ func (d *efaceDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 }
 
 type interfaceEncoder struct {
-	schema Schema
-	typ    reflect2.Type
+	schema  Schema
+	typ     reflect2.Type
+	dynamic *dynamicEncoders
 }
 
 func (e *interfaceEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
@@ -72,5 +80,27 @@ func (e *interfaceEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 		return
 	}
 
-	w.WriteVal(e.schema, obj)
+	e.dynamic.encode(w, e.schema, obj)
+}
+
+// dynamicEncoders holds the encoders of values whose type is only known as they are encoded.
+type dynamicEncoders struct {
+	encoders sync.Map // map[contextKey]ValEncoder
+}
+
+func (d *dynamicEncoders) encode(w *Writer, schema Schema, val any) {
+	if ref, ok := schema.(*RefSchema); ok {
+		schema = ref.Schema()
+	}
+	key := contextKey{schema: schema, rtype: reflect2.RTypeOf(val)}
+	encoder, ok := d.encoders.Load(key)
+	if !ok {
+		typ := reflect2.TypeOf(val)
+		if typ == nil {
+			typ = nullType
+		}
+		encoder = encoderOfValue(newEncoderContext(w.cfg, d), schema, typ)
+		d.encoders.Store(key, encoder)
+	}
+	encoder.(ValEncoder).Encode(reflect2.PtrOf(val), w)
 }

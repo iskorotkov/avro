@@ -29,6 +29,20 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 - **Bug fix:** `time.Duration` values are now rejected for `local-timestamp-*` schemas instead of being silently encoded as raw nanoseconds
 - **Bug fix:** registered missing logical types for local timestamps (`local-timestamp-millis`, `local-timestamp-micros`), which caused decoding errors
 - **Bug fix:** fixed enum type duplication in Go code generation (`avrogen`)
+- **Security:** decoding rejects hostile payloads: nesting of recursive records is limited by the new `Config.MaxDepth` (default 10000, negative disables it, also applied when encoding, which rejects cyclic values), array and map counts are checked against the remaining input, or allocated in bounded chunks when its length is unknown, values built without reading input (nulls, empty records, field defaults) are limited by the new `Config.MaxValuesWithoutInput`, fixed values are checked against the remaining input before they are allocated, decoding stops at the first error, and skipped fields and `Reader.ReadNext` obey the same limits
+- **Breaking:** a value that builds more than 1,048,576 values that take no bytes, such as nulls, empty records and field defaults, beyond four for each byte it reads now fails with `ErrMaxValuesWithoutInput` unless `Config.MaxValuesWithoutInput` is raised; `Reader.ReadNext` now keeps to `Config.MaxSliceAllocSize` and `Config.MaxMapAllocSize`, which it ignored; a field default is no longer left empty when it is longer than they allow
+- **Breaking:** recursive data nested deeper than 10,000 levels, such as a long linked list, fails to decode and encode unless `Config.MaxDepth` is raised; text read into a `big.Rat` is limited to 10,000 bytes and an exponent of 1000; `ocf.NewEncoder` refuses to append to a file that ends inside a block, or whose schema differs from the given one and has field defaults of more than 4 KiB
+- **Breaking:** a fixed value over 64 KiB (65,536 bytes) decoded into `any` or read with `Reader.ReadNext` is a `[]byte` instead of a `[n]byte`
+- **Feature:** fixed values can be decoded into and encoded from `[]byte`; encoding fails when the length differs from the size of the fixed type
+- **Feature:** `Config.MaxTotalItems` limits how many array items and map entries one decoded value holds together, over all of its arrays and maps
+- **Bug fix:** `Unmarshal`, `Decoder.Decode` and `Reader.ReadNext` return an error wrapping `io.ErrUnexpectedEOF` when the input ends inside a value instead of silently returning a partially filled value; `Decoder.Decode` still returns `io.EOF` at a clean value boundary; `Reader.ReadBytes` and `Reader.ReadString` return `nil`/`""` when they fail, and `soe` `DecodeUnverified` fails with `io.ErrUnexpectedEOF` when the payload after the header is empty or truncated
+- **Bug fix:** `Decoder.Decode` returns the error of its reader instead of `io.EOF` when reading fails between two values, and an OCF block that holds fewer values than it counts fails with an error wrapping `io.ErrUnexpectedEOF` instead of `io.EOF`
+- **Bug fix:** a union branch index outside the `int` range fails with `unknown union type` on every decode path instead of being truncated to a valid branch; before, only `Reader.ReadNext` rejected it
+- **Bug fix:** an enum symbol index outside the `int` range fails with `unknown enum symbol` on every decode path instead of being truncated to a valid symbol
+- **Security:** schemas are limited when parsed: names, field names, aliases and enum symbols to 1024 bytes, field defaults to 250,000 values over the whole schema, and the default of a fixed type over 4096 bytes to its exact length; a decimal with a precision above 1000 is read as its underlying type
+- **Breaking:** an OCF decoder uses a schema cache of its own unless `ocf.WithDecoderSchemaCache` is given, instead of `avro.DefaultSchemaCache` (as does an encoder that appends to an existing file, for the types the file defines), and stops at the first value that fails to decode
+- **Bug fix:** a union decoded into a struct that does not implement `UnionConverter`, or into a map of interfaces other than `any`, returns an error; type converters and `UnionConverter`s are not called after an error, and what a converter returns for a union must fit the field; schemas that differ only in field defaults no longer share an encoder; encoding a field left out of a struct writes a null default of a union of more than two types instead of panicking; an empty array or a null union replaces what a reused target held; a field skipped after schema resolution is read as its writer wrote it; appending to a slice returned for a `bytes` value no longer writes over later values; a `bytes` decimal decodes into a `big.Rat` held by value; `uint64` values of a fixed type can be encoded and decoded concurrently
+- **Feature:** limit violations can be matched with `errors.Is` against the exported `ErrMaxDepth`, `ErrMaxSliceAllocSize`, `ErrMaxMapAllocSize`, `ErrMaxTotalItems`, `ErrMaxByteSliceSize` and `ErrMaxValuesWithoutInput`; an array or map count that cannot fit in the remaining input is reported as truncated input, wrapping `io.ErrUnexpectedEOF`
 - **Go 1.26+ required:** minimum Go version raised to 1.26; codebase updated to use latest Go idioms
 - **CI updated:** tested on Go 1.26 and 1.27; tools (golangci-lint, gotestsum) pinned via `go.mod` `tool` directive
 - **19.5% decode speedup on internally used benchmark:** optimized inlining and bounds checks in number parsing; iskorotkov/avro now decodes at 118.6 ns/op vs hamba/avro's 147.3 ns/op (Apple M4 Pro, zero allocations)
@@ -130,6 +144,7 @@ More examples in the [godoc](https://pkg.go.dev/github.com/iskorotkov/avro/v2).
 | `array`                       | `[]T`                                                      | `[]any`                  |
 | `enum`                        | `string`                                                   | `string`                 |
 | `fixed`                       | `[n]byte`                                                  | `[n]byte`                |
+| `fixed`                       | `[]byte`                                                   | `[]byte`                 |
 | `map`                         | `map[string]T{}`                                           | `map[string]any`         |
 | `record`                      | `struct`                                                   | `map[string]any`         |
 | `union`                       | *see below*                                                | *see below*              |
@@ -155,6 +170,8 @@ the data.
 when converting between the Avro type and Go type. For example, storing a *negative* number in Avro of `int = -100`
 would be interpreted as `uint16 = 65,436` in Go. Another example would be storing numbers in Avro `int = 256` that
 are larger than the Go type `uint8 = 0`.
+
+Decoded into `any`, a `fixed` is a `[n]byte` up to 64 KiB and a `[]byte` above that.
 
 #### Unions
 
@@ -255,11 +272,18 @@ The type conversion for decoding will receive the decoded value with a data type
 
 #### Untrusted Input
 
-When processing untrusted Avro data, it is important to configure protection against Denial of Service (DoS) attacks. The library provides three configuration options to limit resource allocation:
+When processing untrusted Avro data, it is important to configure protection against Denial of Service (DoS) attacks. The library provides these configuration options to limit resource allocation:
 
 - `Config.MaxByteSliceSize` - Restricts the maximum size of `bytes` and `string` types (default: `1MiB`)
-- `Config.MaxSliceAllocSize` - Limits the maximum size of slice allocations (default: unlimited)
-- `Config.MaxMapAllocSize` - Limits the maximum size of map allocations (default: unlimited)
+- `Config.MaxSliceAllocSize` - Limits the number of items of each array (default: unlimited)
+- `Config.MaxMapAllocSize` - Limits the number of entries of each map (default: unlimited)
+- `Config.MaxTotalItems` - Limits the number of array items and map entries in one decoded value together (default: unlimited)
+- `Config.MaxDepth` - Limits how deeply recursive records (such as linked lists and trees) nest when decoding and encoding, where every ten arrays, maps, unions or other records in between count as one more level (default: `10000`, negative disables)
+- `Config.MaxValuesWithoutInput` - Limits the values that take no bytes, such as nulls, empty records and field defaults, that one decoded value builds; each byte the value has read allows four more, and an array item that takes no bytes counts at least 16 times (default: `1048576`, negative disables)
+
+Independently of these options, array and map counts must fit in the remaining input when it is known (byte slices, `bytes.Reader`, `bytes.Buffer`, `strings.Reader`), with other readers allocation grows in chunks as items are decoded, and a fixed value must fit in the remaining input before it is allocated.
+
+`MaxTotalItems` and `MaxValuesWithoutInput` are budgets per decoded value: all arrays and maps inside one value, including field defaults and skipped fields that are not skipped by their size in bytes, share them, and the budget is reset for the next value, except that values without input keep counting over successive values that take no bytes, for array items that take no bytes, and in an OCF file beyond 512 for each value.
 
 For comprehensive security considerations and configuration requirements, please refer to [SECURITY.md](SECURITY.md).
 

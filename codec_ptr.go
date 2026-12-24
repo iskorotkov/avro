@@ -24,7 +24,10 @@ type dereferenceDecoder struct {
 func (d *dereferenceDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	if *(*unsafe.Pointer)(ptr) == nil {
 		// Create new instance
-		newPtr := d.typ.UnsafeNew()
+		newPtr := r.newValue(d.typ)
+		if newPtr == nil {
+			return
+		}
 		d.decoder.Decode(newPtr, r)
 		*(*unsafe.Pointer)(ptr) = newPtr
 		return

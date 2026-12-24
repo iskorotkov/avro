@@ -2,6 +2,7 @@ package avro
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -11,103 +12,70 @@ import (
 )
 
 func createDecoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValDecoder {
-	switch typ.Kind() {
-	case reflect.Array:
-		arrayType := typ.(reflect2.ArrayType)
-		if arrayType.Elem().Kind() != reflect.Uint8 || arrayType.Len() != fixed.Size() {
-			break
-		}
-		return &fixedCodec{arrayType: typ.(*reflect2.UnsafeArrayType)}
-	case reflect.Uint64:
-		if fixed.Size() != 8 {
-			break
-		}
-
-		return &fixedUint64Codec{}
-	case reflect.Pointer:
-		ptrType := typ.(*reflect2.UnsafePtrType)
-		elemType := ptrType.Elem()
-
-		ls := fixed.Logical()
-		typ1 := elemType.Type1()
-		if elemType.Kind() != reflect.Struct || !typ1.ConvertibleTo(ratType) || ls == nil ||
-			ls.Type() != Decimal {
-			break
-		}
-		dec := ls.(*DecimalLogicalSchema)
-		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), size: fixed.Size()}
-	case reflect.Struct:
-		ls := fixed.Logical()
-		if ls == nil {
-			break
-		}
-		typ1 := typ.Type1()
-		if !typ1.ConvertibleTo(durType) || ls.Type() != Duration {
-			break
-		}
-		return &fixedDurationCodec{}
+	if codec := codecOfFixed(fixed, typ); codec != nil {
+		return codec
 	}
-
-	return &errorDecoder{
-		err: fmt.Errorf("avro: %s is unsupported for Avro %s, size=%d", typ.String(), fixed.Type(), fixed.Size()),
-	}
+	return &errorDecoder{err: unsupportedFixed(fixed, typ)}
 }
 
 func createEncoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValEncoder {
+	if codec := codecOfFixed(fixed, typ); codec != nil {
+		return codec
+	}
+	return &errorEncoder{err: unsupportedFixed(fixed, typ)}
+}
+
+func unsupportedFixed(fixed *FixedSchema, typ reflect2.Type) error {
+	return fmt.Errorf("avro: %s is unsupported for Avro %s, size=%d", typ.String(), fixed.Type(), fixed.Size())
+}
+
+type valCodec interface {
+	ValDecoder
+	ValEncoder
+}
+
+func codecOfFixed(fixed *FixedSchema, typ reflect2.Type) valCodec {
+	ls := fixed.Logical()
 	switch typ.Kind() {
 	case reflect.Array:
-		arrayType := typ.(reflect2.ArrayType)
-		if arrayType.Elem().Kind() != reflect.Uint8 || arrayType.Len() != fixed.Size() {
-			break
+		arrayType := typ.(*reflect2.UnsafeArrayType)
+		if arrayType.Elem().Kind() == reflect.Uint8 && arrayType.Len() == fixed.Size() {
+			return &fixedCodec{arrayType: arrayType}
 		}
-		return &fixedCodec{arrayType: typ.(*reflect2.UnsafeArrayType)}
+	case reflect.Slice:
+		if typ.(reflect2.SliceType).Elem().Kind() == reflect.Uint8 {
+			return &fixedBytesCodec{size: fixed.Size()}
+		}
 	case reflect.Uint64:
-		if fixed.Size() != 8 {
-			break
+		if fixed.Size() == 8 {
+			return &fixedUint64Codec{}
 		}
-
-		return &fixedUint64Codec{}
 	case reflect.Pointer:
-		ptrType := typ.(*reflect2.UnsafePtrType)
-		elemType := ptrType.Elem()
-
-		ls := fixed.Logical()
-		typ1 := elemType.Type1()
-		if elemType.Kind() != reflect.Struct || !typ1.ConvertibleTo(ratType) || ls == nil ||
-			ls.Type() != Decimal {
-			break
+		elemType := typ.(*reflect2.UnsafePtrType).Elem()
+		dec, isDecimal := ls.(*DecimalLogicalSchema)
+		if isDecimal && elemType.Kind() == reflect.Struct && elemType.Type1().ConvertibleTo(ratType) {
+			return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), units: powerOfTen(dec.Scale()), size: fixed.Size()}
 		}
-		dec := ls.(*DecimalLogicalSchema)
-		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), size: fixed.Size()}
-
 	case reflect.Struct:
-		ls := fixed.Logical()
-		if ls == nil {
-			break
-		}
-		typ1 := typ.Type1()
-		if typ1.ConvertibleTo(durType) && ls.Type() == Duration {
+		if ls != nil && ls.Type() == Duration && typ.Type1().ConvertibleTo(durType) {
 			return &fixedDurationCodec{}
 		}
 	}
+	return nil
+}
 
-	return &errorEncoder{
-		err: fmt.Errorf("avro: %s is unsupported for Avro %s, size=%d", typ.String(), fixed.Type(), fixed.Size()),
+type fixedUint64Codec struct{}
+
+func (*fixedUint64Codec) Decode(ptr unsafe.Pointer, r *Reader) {
+	var v uint64
+	for range 8 {
+		v = v<<8 | uint64(r.readByte())
 	}
+	*(*uint64)(ptr) = v
 }
 
-type fixedUint64Codec [8]byte
-
-func (c *fixedUint64Codec) Decode(ptr unsafe.Pointer, r *Reader) {
-	buffer := c[:]
-	r.Read(buffer)
-	*(*uint64)(ptr) = binary.BigEndian.Uint64(buffer)
-}
-
-func (c *fixedUint64Codec) Encode(ptr unsafe.Pointer, w *Writer) {
-	buffer := c[:]
-	binary.BigEndian.PutUint64(buffer, *(*uint64)(ptr))
-	_, _ = w.Write(buffer)
+func (*fixedUint64Codec) Encode(ptr unsafe.Pointer, w *Writer) {
+	w.buf = binary.BigEndian.AppendUint64(w.buf, *(*uint64)(ptr))
 }
 
 type fixedCodec struct {
@@ -127,22 +95,49 @@ func (c *fixedCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	}
 }
 
+type fixedBytesCodec struct {
+	size int
+}
+
+func (c *fixedBytesCodec) Decode(ptr unsafe.Pointer, r *Reader) {
+	b := r.readFixed(c.size)
+	if r.Error != nil {
+		return
+	}
+	*(*[]byte)(ptr) = b
+}
+
+func (c *fixedBytesCodec) Encode(ptr unsafe.Pointer, w *Writer) {
+	b := *(*[]byte)(ptr)
+	if len(b) != c.size {
+		w.Error = fmt.Errorf("avro: cannot encode %d bytes as Avro fixed, size=%d", len(b), c.size)
+		return
+	}
+	_, _ = w.Write(b)
+}
+
 type fixedDecimalCodec struct {
 	prec  int
 	scale int
+	units *big.Int
 	size  int
 }
 
 func (c *fixedDecimalCodec) Decode(ptr unsafe.Pointer, r *Reader) {
-	b := make([]byte, c.size)
-	r.Read(b)
-	*(**big.Rat)(ptr) = ratFromBytes(b, c.scale)
+	b := r.readFixed(c.size)
+	if r.Error != nil {
+		return
+	}
+	*(**big.Rat)(ptr) = ratFromBytes(b, c.units)
 }
 
 func (c *fixedDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	r := *(**big.Rat)(ptr)
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.scale)), nil)
-	i := (&big.Int{}).Mul(r.Num(), scale)
+	if r == nil {
+		w.Error = errors.New("avro: cannot encode nil pointer")
+		return
+	}
+	i := (&big.Int{}).Mul(r.Num(), c.units)
 	i = i.Div(i, r.Denom())
 
 	if numDigits, ok := checkDecimalPrecision(i, c.prec); !ok {

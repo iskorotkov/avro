@@ -35,14 +35,14 @@ type ValEncoder interface {
 
 // ReadVal parses Avro value and stores the result in the value pointed to by obj.
 func (r *Reader) ReadVal(schema Schema, obj any) {
-	decoder := r.cfg.getDecoderFromCache(schema.CacheFingerprint(), reflect2.RTypeOf(obj))
+	decoder := r.cachedDecoder(schema, reflect2.RTypeOf(obj))
 	if decoder == nil {
 		typ := reflect2.TypeOf(obj)
 		if typ.Kind() != reflect.Pointer {
 			r.ReportError("ReadVal", "can only unmarshal into pointer")
 			return
 		}
-		decoder = r.cfg.DecoderOf(schema, typ)
+		decoder = r.decoderOf(schema, typ)
 	}
 
 	ptr := reflect2.PtrOf(obj)
@@ -52,6 +52,25 @@ func (r *Reader) ReadVal(schema Schema, obj any) {
 	}
 
 	decoder.Decode(ptr, r)
+}
+
+func (r *Reader) cachedDecoder(schema Schema, rtype uintptr) ValDecoder {
+	if r.ownDecoders == nil {
+		return r.cfg.getDecoderFromCache(schema.CacheFingerprint(), rtype)
+	}
+	if dec, ok := r.ownDecoders[contextKey{schema: schema, rtype: rtype}]; ok {
+		return dec
+	}
+	return nil
+}
+
+func (r *Reader) decoderOf(schema Schema, typ reflect2.Type) ValDecoder {
+	if r.ownDecoders == nil {
+		return r.cfg.DecoderOf(schema, typ)
+	}
+	dec := newValueDecoder(r.cfg, schema, typ)
+	r.ownDecoders[contextKey{schema: schema, rtype: typ.RType()}] = dec
+	return dec
 }
 
 // WriteVal writes the Avro encoding of obj.
@@ -71,10 +90,58 @@ func (c *frozenConfig) DecoderOf(schema Schema, typ reflect2.Type) ValDecoder {
 		return decoder
 	}
 
-	ptrType := typ.(*reflect2.UnsafePtrType)
-	decoder = decoderOfType(newDecoderContext(c), schema, ptrType.Elem())
+	decoder = newValueDecoder(c, schema, typ)
 	c.addDecoderToCache(schema.CacheFingerprint(), rtype, decoder)
 	return decoder
+}
+
+func newValueDecoder(cfg *frozenConfig, schema Schema, typ reflect2.Type) ValDecoder {
+	ptrType := typ.(*reflect2.UnsafePtrType)
+	return &valueDecoder{values: valuesWithoutInputOf(schema), decoder: decoderOfType(newDecoderContext(cfg), schema, ptrType.Elem())}
+}
+
+// valueDecoder decodes one whole value, so every top-level decode starts with fresh limits.
+type valueDecoder struct {
+	// values is how many values without input the value builds. The value that holds this one has charged them already.
+	values  int
+	decoder ValDecoder
+}
+
+func (d *valueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	r.beginValue()
+	defer r.endValue()
+	if r.limits.open == 1 && !r.startItem("decode", d.values) {
+		return
+	}
+	d.decoder.Decode(ptr, r)
+}
+
+// chargeOnStart returns dec charging each item of the given shape as it starts, or dec itself when there is nothing to charge.
+func chargeOnStart(op string, item itemShape, dec ValDecoder) ValDecoder {
+	if item.valuesWithoutInput == 0 && item.memory < bytesPerMemoryValue {
+		return dec
+	}
+	plain := item.minWireSize > 0 && item.memory == 0
+	return &startItemDecoder{op: op, item: item, plain: plain, decoder: dec}
+}
+
+type startItemDecoder struct {
+	op   string
+	item itemShape
+	// plain marks items that count nothing but their values, for a shortcut far from the limit.
+	plain   bool
+	decoder ValDecoder
+}
+
+func (d *startItemDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if d.plain && !r.limits.helper && d.item.valuesWithoutInput <= r.cfg.getMaxValuesWithoutInput()-r.limits.withoutInput {
+		r.limits.withoutInput += d.item.valuesWithoutInput
+		d.decoder.Decode(ptr, r)
+		return
+	}
+	if r.startBlockItem(d.op, d.item) {
+		d.decoder.Decode(ptr, r)
+	}
 }
 
 type deferDecoder struct {
@@ -93,27 +160,71 @@ func (d *deferEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	d.encoder.Encode(ptr, w)
 }
 
+// encoderLevels returns how many nesting levels the encoder of rec for typ counts. Only a type that holds the record itself
+// counts; a pointer passes it on.
+func encoderLevels(rec *RecordSchema, typ reflect2.Type) int {
+	switch typ.Kind() {
+	case reflect.Struct:
+		return levelsOf(rec)
+	case reflect.Map:
+		mapType := typ.(reflect2.MapType)
+		if mapType.Key().Kind() == reflect.String && mapType.Elem().Kind() == reflect.Interface {
+			return levelsOf(rec)
+		}
+	}
+	return 0
+}
+
+// nestedEncoder bounds the nesting of a recursive record, which also stops cyclic values.
+type nestedEncoder struct {
+	levels  int
+	encoder ValEncoder
+}
+
+func (e *nestedEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
+	if !w.enterNested(e.levels) {
+		return
+	}
+	defer w.leaveNested(e.levels)
+	e.encoder.Encode(ptr, w)
+}
+
+// contextKey identifies a record codec within one build by the record itself, since a fingerprint walks all that a schema reaches.
+type contextKey struct {
+	schema Schema
+	rtype  uintptr
+}
+
 type decoderContext struct {
 	cfg      *frozenConfig
-	decoders map[cacheKey]ValDecoder
+	decoders map[contextKey]ValDecoder
+	skips    map[Schema]ValDecoder
+	structs  map[uintptr]*structDescriptor
+	defaults *encoderContext
 }
 
 func newDecoderContext(cfg *frozenConfig) *decoderContext {
 	return &decoderContext{
 		cfg:      cfg,
-		decoders: make(map[cacheKey]ValDecoder),
+		decoders: make(map[contextKey]ValDecoder),
+		skips:    make(map[Schema]ValDecoder),
+		structs:  make(map[uintptr]*structDescriptor),
+		defaults: newEncoderContext(cfg, &dynamicEncoders{}),
 	}
 }
 
 type encoderContext struct {
 	cfg      *frozenConfig
-	encoders map[cacheKey]ValEncoder
+	encoders map[contextKey]ValEncoder
+	// dynamic is shared by all encoders of one build.
+	dynamic *dynamicEncoders
 }
 
-func newEncoderContext(cfg *frozenConfig) *encoderContext {
+func newEncoderContext(cfg *frozenConfig, dynamic *dynamicEncoders) *encoderContext {
 	return &encoderContext{
 		cfg:      cfg,
-		encoders: make(map[cacheKey]ValEncoder),
+		encoders: make(map[contextKey]ValEncoder),
+		dynamic:  dynamic,
 	}
 }
 
@@ -136,13 +247,12 @@ func decoderOfType(d *decoderContext, schema Schema, typ reflect2.Type) ValDecod
 	case String, Bytes, Int, Long, Float, Double, Boolean:
 		return createDecoderOfNative(schema.(*PrimitiveSchema), typ)
 	case Record:
-		key := cacheKey{fingerprint: schema.CacheFingerprint(), rtype: typ.RType()}
-		defDec := &deferDecoder{}
-		d.decoders[key] = defDec
-		defDec.decoder = createDecoderOfRecord(d, schema.(*RecordSchema), typ)
-		return defDec.decoder
+		if dec, f := d.decoders[contextKey{schema: schema, rtype: typ.RType()}]; f {
+			return dec
+		}
+		return createDecoderOfRecord(d, schema.(*RecordSchema), typ)
 	case Ref:
-		key := cacheKey{fingerprint: schema.(*RefSchema).Schema().CacheFingerprint(), rtype: typ.RType()}
+		key := contextKey{schema: schema.(*RefSchema).Schema(), rtype: typ.RType()}
 		if dec, f := d.decoders[key]; f {
 			return dec
 		}
@@ -165,7 +275,7 @@ func decoderOfType(d *decoderContext, schema Schema, typ reflect2.Type) ValDecod
 
 func (c *frozenConfig) EncoderOf(schema Schema, typ reflect2.Type) ValEncoder {
 	if typ == nil {
-		typ = reflect2.TypeOf((*null)(nil))
+		typ = nullType
 	}
 
 	rtype := typ.RType()
@@ -174,11 +284,18 @@ func (c *frozenConfig) EncoderOf(schema Schema, typ reflect2.Type) ValEncoder {
 		return encoder
 	}
 
-	encoder = encoderOfType(newEncoderContext(c), schema, typ)
+	encoder = encoderOfValue(newEncoderContext(c, &dynamicEncoders{}), schema, typ)
+	c.addEncoderToCache(schema.CacheFingerprint(), rtype, encoder)
+	return encoder
+}
+
+var nullType = reflect2.TypeOf((*null)(nil))
+
+func encoderOfValue(e *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
+	encoder := encoderOfType(e, schema, typ)
 	if typ.LikePtr() {
 		encoder = &onePtrEncoder{encoder}
 	}
-	c.addEncoderToCache(schema.CacheFingerprint(), rtype, encoder)
 	return encoder
 }
 
@@ -197,7 +314,7 @@ func encoderOfType(e *encoderContext, schema Schema, typ reflect2.Type) ValEncod
 	}
 
 	if typ.Kind() == reflect.Interface {
-		return &interfaceEncoder{schema: schema, typ: typ}
+		return &interfaceEncoder{schema: schema, typ: typ, dynamic: e.dynamic}
 	}
 
 	switch schema.Type() {
@@ -206,13 +323,23 @@ func encoderOfType(e *encoderContext, schema Schema, typ reflect2.Type) ValEncod
 	case String, Bytes, Int, Long, Float, Double, Boolean:
 		return createEncoderOfNative(schema.(*PrimitiveSchema), typ)
 	case Record:
-		key := cacheKey{fingerprint: schema.CacheFingerprint(), rtype: typ.RType()}
+		rec := schema.(*RecordSchema)
+		key := contextKey{schema: schema, rtype: typ.RType()}
+		if enc, f := e.encoders[key]; f {
+			return enc
+		}
+		if levels := encoderLevels(rec, typ); levels > 0 {
+			nested := &nestedEncoder{levels: levels}
+			e.encoders[key] = nested
+			nested.encoder = createEncoderOfRecord(e, rec, typ)
+			return nested
+		}
 		defEnc := &deferEncoder{}
 		e.encoders[key] = defEnc
-		defEnc.encoder = createEncoderOfRecord(e, schema.(*RecordSchema), typ)
+		defEnc.encoder = createEncoderOfRecord(e, rec, typ)
 		return defEnc.encoder
 	case Ref:
-		key := cacheKey{fingerprint: schema.(*RefSchema).Schema().CacheFingerprint(), rtype: typ.RType()}
+		key := contextKey{schema: schema.(*RefSchema).Schema(), rtype: typ.RType()}
 		if enc, f := e.encoders[key]; f {
 			return enc
 		}

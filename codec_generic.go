@@ -9,6 +9,10 @@ import (
 )
 
 func genericDecode(typ reflect2.Type, dec ValDecoder, r *Reader) any {
+	if fixed, ok := dec.(*fixedBytesCodec); ok {
+		return r.readGenericFixed(fixed.size)
+	}
+
 	ptr := typ.UnsafeNew()
 	dec.Decode(ptr, r)
 	if r.Error != nil {
@@ -116,8 +120,7 @@ func genericReceiver(schema Schema) (reflect2.Type, error) {
 				return reflect2.TypeOf(v), nil
 			}
 		}
-		v := byteSliceToArray(make([]byte, fixed.Size()), fixed.Size())
-		return reflect2.TypeOf(v), nil
+		return reflect2.TypeOf([]byte(nil)), nil
 	default:
 		// This should not be possible.
 		return nil, errors.New("dynamic receiver not found for schema " + schemaName)

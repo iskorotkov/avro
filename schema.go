@@ -115,7 +115,8 @@ const (
 
 // SchemaCache is a cache of schemas.
 type SchemaCache struct {
-	cache sync.Map // map[string]Schema
+	cache         sync.Map // map[string]Schema
+	defaultValues int
 }
 
 // Add adds a schema to the cache with the given name.
@@ -223,6 +224,9 @@ type name struct {
 	aliases   []string
 }
 
+// maxNameLength bounds a full name, since every type and alias in a namespace repeats it.
+const maxNameLength = 1024
+
 func newName(n, ns string, aliases []string) (name, error) {
 	if idx := strings.LastIndexByte(n, '.'); idx > -1 {
 		ns = n[:idx]
@@ -234,6 +238,9 @@ func newName(n, ns string, aliases []string) (name, error) {
 		full = ns + "." + n
 	}
 
+	if len(full) > maxNameLength {
+		return name{}, fmt.Errorf("avro: name is longer than %d bytes", maxNameLength)
+	}
 	for part := range strings.SplitSeq(full, ".") {
 		if err := validateName(part); err != nil {
 			return name{}, fmt.Errorf("avro: invalid name part %q in name %q: %w", full, part, err)
@@ -242,6 +249,9 @@ func newName(n, ns string, aliases []string) (name, error) {
 
 	a := make([]string, 0, len(aliases))
 	for _, alias := range aliases {
+		if len(alias) > maxNameLength {
+			return name{}, fmt.Errorf("avro: alias is longer than %d bytes", maxNameLength)
+		}
 		if !strings.Contains(alias, ".") {
 			if err := validateName(alias); err != nil {
 				return name{}, fmt.Errorf("avro: invalid name %q: %w", alias, err)
@@ -349,15 +359,15 @@ func (i *cacheFingerprinter) CacheFingerprint(schema Schema, fn func() []byte) [
 	}
 
 	fp := schema.Fingerprint()
-	refs := externalRefsIdentity(schema)
-	if i.writerFingerprint == nil && len(refs) == 0 {
+	identity := identityBeyondFingerprint(schema)
+	if i.writerFingerprint == nil && len(identity) == 0 {
 		i.cache.Store(fp)
 		return fp
 	}
 
 	h := sha256.New()
 	_, _ = h.Write(fp[:])
-	_, _ = h.Write(refs)
+	_, _ = h.Write(identity)
 	if i.writerFingerprint != nil {
 		_, _ = h.Write(i.writerFingerprint[:])
 		if fn != nil {
@@ -584,6 +594,9 @@ type RecordSchema struct {
 	isError bool
 	fields  []*Field
 	doc     string
+
+	facts          lazy[recordFacts]
+	fieldsIdentity lazy[[]byte]
 }
 
 // NewRecordSchema creates a new record schema instance.
@@ -641,20 +654,7 @@ func (s *RecordSchema) Fields() []*Field {
 
 // String returns the canonical form of the schema.
 func (s *RecordSchema) String() string {
-	typ := "record"
-	if s.isError {
-		typ = "error"
-	}
-
-	fields := ""
-	for _, f := range s.fields {
-		fields += f.String() + ","
-	}
-	if len(fields) > 0 {
-		fields = fields[:len(fields)-1]
-	}
-
-	return `{"name":"` + s.FullName() + `","type":"` + typ + `","fields":[` + fields + `]}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -730,7 +730,9 @@ type Field struct {
 	typ     Schema
 	hasDef  bool
 	def     any
-	order   Order
+	// defValues is how many values def holds, with the defaults it fills in.
+	defValues int
+	order     Order
 
 	// action mainly used when decoding data that lack the field for schema evolution purposes.
 	action Action
@@ -751,11 +753,11 @@ func NewField(name string, typ Schema, opts ...SchemaOption) (*Field, error) {
 		opt(&cfg)
 	}
 
-	if err := validateName(name); err != nil {
-		return nil, err
-	}
-	for _, a := range cfg.aliases {
-		if err := validateName(a); err != nil {
+	for _, n := range append([]string{name}, cfg.aliases...) {
+		if len(n) > maxNameLength {
+			return nil, fmt.Errorf("avro: field name is longer than %d bytes", maxNameLength)
+		}
+		if err := validateName(n); err != nil {
 			return nil, err
 		}
 	}
@@ -778,11 +780,12 @@ func NewField(name string, typ Schema, opts ...SchemaOption) (*Field, error) {
 	}
 
 	if cfg.def != NoDefault {
-		def, err := validateDefault(name, typ, cfg.def)
+		def, values, err := validateDefault(name, typ, cfg.def)
 		if err != nil {
 			return nil, err
 		}
 		f.def = def
+		f.defValues = values
 		f.hasDef = true
 	}
 
@@ -851,7 +854,9 @@ func (f *Field) Order() Order {
 
 // String returns the canonical form of a field.
 func (f *Field) String() string {
-	return `{"name":"` + f.name + `","type":` + f.typ.String() + `}`
+	var b strings.Builder
+	writeCanonicalField(&b, f)
+	return b.String()
 }
 
 // MarshalJSON marshals the schema to json.
@@ -912,6 +917,8 @@ type EnumSchema struct {
 	// encodedSymbols is the symbols of the encoded value.
 	// It's only used in the context of write-read schema resolution.
 	encodedSymbols []string
+
+	resolvedSymbols lazy[[]string]
 }
 
 // NewEnumSchema creates a new enum schema instance.
@@ -934,6 +941,10 @@ func NewEnumSchema(name, namespace string, symbols []string, opts ...SchemaOptio
 	for _, sym := range symbols {
 		if err = validateName(sym); err != nil {
 			return nil, fmt.Errorf("avro: invalid symbol %q", sym)
+		}
+
+		if len(sym) > maxNameLength {
+			return nil, fmt.Errorf("avro: symbol is longer than %d bytes", maxNameLength)
 		}
 
 		if _, exists := symbolNames[sym]; exists {
@@ -986,21 +997,30 @@ func (s *EnumSchema) Symbol(i int) (string, bool) {
 	symbols := s.symbols
 	if resolv {
 		// A different set of symbols is encoded.
-		symbols = s.encodedSymbols
+		symbols = s.resolvedSymbols.get(s.resolveSymbols)
 	}
 
 	if i < 0 || i >= len(symbols) {
 		return "", false
 	}
-
 	symbol := symbols[i]
-	if resolv && !hasSymbol(s.symbols, symbol) {
-		if !s.HasDefault() {
-			return "", false
-		}
-		return s.Default(), true
+	return symbol, symbol != ""
+}
+
+func (s *EnumSchema) resolveSymbols() []string {
+	known := make(map[string]bool, len(s.symbols))
+	for _, symbol := range s.symbols {
+		known[symbol] = true
 	}
-	return symbol, true
+	resolved := make([]string, len(s.encodedSymbols))
+	for i, symbol := range s.encodedSymbols {
+		if known[symbol] {
+			resolved[i] = symbol
+		} else {
+			resolved[i] = s.Default()
+		}
+	}
+	return resolved
 }
 
 // Default returns the default of an enum or an empty string.
@@ -1015,15 +1035,7 @@ func (s *EnumSchema) HasDefault() bool {
 
 // String returns the canonical form of the schema.
 func (s *EnumSchema) String() string {
-	symbols := ""
-	for _, sym := range s.symbols {
-		symbols += `"` + sym + `",`
-	}
-	if len(symbols) > 0 {
-		symbols = symbols[:len(symbols)-1]
-	}
-
-	return `{"name":"` + s.FullName() + `","type":"enum","symbols":[` + symbols + `]}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1089,7 +1101,8 @@ type ArraySchema struct {
 	fingerprinter
 	cacheFingerprinter
 
-	items Schema
+	items     Schema
+	itemShape lazy[itemShape]
 }
 
 // NewArraySchema creates an array schema instance.
@@ -1118,7 +1131,7 @@ func (s *ArraySchema) Items() Schema {
 
 // String returns the canonical form of the schema.
 func (s *ArraySchema) String() string {
-	return `{"type":"array","items":` + s.items.String() + `}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1159,7 +1172,8 @@ type MapSchema struct {
 	fingerprinter
 	cacheFingerprinter
 
-	values Schema
+	values     Schema
+	entryShape lazy[itemShape]
 }
 
 // NewMapSchema creates a map schema instance.
@@ -1188,7 +1202,7 @@ func (s *MapSchema) Values() Schema {
 
 // String returns the canonical form of the schema.
 func (s *MapSchema) String() string {
-	return `{"type":"map","values":` + s.values.String() + `}`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1228,7 +1242,8 @@ type UnionSchema struct {
 	fingerprinter
 	cacheFingerprinter
 
-	types Schemas
+	types        Schemas
+	branchValues lazy[[]int]
 }
 
 // NewUnionSchema creates a union schema instance.
@@ -1302,15 +1317,7 @@ func (s *UnionSchema) Indices() (null, typ int) {
 
 // String returns the canonical form of the schema.
 func (s *UnionSchema) String() string {
-	types := ""
-	for _, typ := range s.types {
-		types += typ.String() + ","
-	}
-	if len(types) > 0 {
-		types = types[:len(types)-1]
-	}
-
-	return `[` + types + `]`
+	return canonicalString(s)
 }
 
 // MarshalJSON marshals the schema to json.
@@ -1647,19 +1654,41 @@ func validateName(name string) error {
 	return nil
 }
 
-func validateDefault(name string, schema Schema, def any) (any, error) {
-	def, ok := isValidDefault(schema, def)
-	if !ok {
-		return nil, fmt.Errorf("avro: invalid default for field %s. %+v not a %s", name, def, schema.Type())
+// maxDefaultValues is how many values the defaults of a schema may hold. Nested record defaults can double them per level.
+const maxDefaultValues = 250_000
+
+const bytesPerDefaultValue = 16
+
+const symbolsPerDefaultValue = 16
+
+// maxPaddedDefaultSize is the largest fixed type whose default may differ from it in length.
+const maxPaddedDefaultSize = 4096
+
+// validateDefault returns def in the form its schema decodes to, without changing def, and how many values it holds.
+func validateDefault(name string, schema Schema, def any) (any, int, error) {
+	v := &defaultValidator{}
+	valid, ok := v.validate(schema, def)
+	if v.values > maxDefaultValues {
+		return nil, 0, fmt.Errorf("avro: default for field %s holds more than %d values", name, maxDefaultValues)
 	}
-	return def, nil
+	if !ok {
+		return nil, 0, fmt.Errorf("avro: invalid default for field %s. %+v not a %s", name, def, schema.Type())
+	}
+	return valid, v.values, nil
 }
 
-func isValidDefault(schema Schema, def any) (any, bool) {
+type defaultValidator struct {
+	values int
+}
+
+func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
+	d.values++
+	if d.values > maxDefaultValues {
+		return nil, false
+	}
 	switch schema.Type() {
 	case Ref:
-		ref := schema.(*RefSchema)
-		return isValidDefault(ref.Schema(), def)
+		return d.validate(schema.(*RefSchema).Schema(), def)
 	case Null:
 		return nullDefault, def == nil
 	case Enum:
@@ -1668,18 +1697,34 @@ func isValidDefault(schema Schema, def any) (any, bool) {
 			return def, false
 		}
 
-		return def, slices.Contains(schema.(*EnumSchema).symbols, v)
+		symbols := schema.(*EnumSchema).symbols
+		d.values += len(symbols) / symbolsPerDefaultValue
+		return def, slices.Contains(symbols, v)
 	case String:
-		if _, ok := def.(string); ok {
+		if v, ok := def.(string); ok {
+			d.values += len(v) / bytesPerDefaultValue
 			return def, true
 		}
 	case Bytes, Fixed:
 		// Spec: Default values for bytes and fixed fields are JSON strings,
 		// where Unicode code points 0-255 are mapped to unsigned 8-bit byte values 0-255.
-		if d, ok := def.(string); ok {
-			if b, ok := isValidDefaultBytes(d); ok {
+		if str, ok := def.(string); ok {
+			if b, ok := isValidDefaultBytes(str); ok {
+				d.values += len(b) / bytesPerDefaultValue
 				if schema.Type() == Fixed {
-					return byteSliceToArray(b, schema.(*FixedSchema).Size()), true
+					size := schema.(*FixedSchema).Size()
+					if len(b) != size {
+						if size > maxPaddedDefaultSize {
+							return nil, false
+						}
+						d.values += size / bytesPerDefaultValue
+					}
+					if size > maxGenericByteArray {
+						return b, true
+					}
+					array := newByteArray(size)
+					copy(array.Bytes(), b)
+					return array.Interface(), true
 				}
 				return b, true
 			}
@@ -1728,54 +1773,55 @@ func isValidDefault(schema Schema, def any) (any, bool) {
 			return nil, false
 		}
 
-		as := schema.(*ArraySchema)
+		items := schema.(*ArraySchema).Items()
+		valid := make([]any, len(arr))
 		for i, v := range arr {
-			v, ok := isValidDefault(as.Items(), v)
-			if !ok {
+			if valid[i], ok = d.validate(items, v); !ok {
 				return nil, false
 			}
-			arr[i] = v
 		}
-		return arr, true
+		return valid, true
 	case Map:
 		m, ok := def.(map[string]any)
 		if !ok {
 			return nil, false
 		}
 
-		ms := schema.(*MapSchema)
+		values := schema.(*MapSchema).Values()
+		valid := make(map[string]any, len(m))
 		for k, v := range m {
-			v, ok := isValidDefault(ms.Values(), v)
-			if !ok {
+			d.values += len(k) / bytesPerDefaultValue
+			if valid[k], ok = d.validate(values, v); !ok {
 				return nil, false
 			}
-
-			m[k] = v
 		}
-		return m, true
+		return valid, true
 	case Union:
-		unionSchema := schema.(*UnionSchema)
-		return isValidDefault(unionSchema.Types()[0], def)
+		return d.validate(schema.(*UnionSchema).Types()[0], def)
 	case Record:
 		m, ok := def.(map[string]any)
 		if !ok {
 			return nil, false
 		}
 
+		valid := make(map[string]any, len(m))
 		for _, field := range schema.(*RecordSchema).Fields() {
-			fieldDef := field.Default()
-			if newDef, ok := m[field.Name()]; ok {
-				fieldDef = newDef
-			}
-
-			v, ok := isValidDefault(field.Type(), fieldDef)
-			if !ok {
+			// A field is missing while its record is being parsed: the default holds the record it belongs to.
+			if field == nil {
 				return nil, false
 			}
-
-			m[field.Name()] = v
+			d.values += len(field.Name()) / bytesPerDefaultValue
+			v, given := m[field.Name()]
+			if !given && field.hasDef {
+				valid[field.Name()] = field.def
+				d.values += field.defValues
+				continue
+			}
+			if valid[field.Name()], ok = d.validate(field.Type(), v); !ok {
+				return nil, false
+			}
 		}
-		return m, true
+		return valid, true
 	}
 	return nil, false
 }

@@ -336,6 +336,11 @@ func parseField(namespace string, m map[string]any, seen seenCache, cache *Schem
 		return nil, err
 	}
 
+	cache.defaultValues += field.defValues
+	if cache.defaultValues > maxDefaultValues {
+		return nil, fmt.Errorf("avro: defaults hold more than %d values", maxDefaultValues)
+	}
+
 	return field, nil
 }
 
@@ -465,6 +470,9 @@ func parseFixed(namespace string, m map[string]any, seen seenCache, cache *Schem
 		f    fixedSchema
 		meta mapstructure.Metadata
 	)
+	if size, ok := m["size"].(float64); ok && size >= math.MaxInt {
+		return nil, errors.New("avro: fixed size is too big")
+	}
 	if err := decodeMap(m, &f, &meta); err != nil {
 		return nil, fmt.Errorf("avro: error decoding fixed: %w", err)
 	}
@@ -511,7 +519,7 @@ func parseFixedLogicalType(size int, lt string, props map[string]any) LogicalSch
 	switch {
 	case ltyp == Duration && size == 12:
 		return NewPrimitiveLogicalSchema(Duration)
-	case ltyp == Decimal:
+	case ltyp == Decimal && size > 0:
 		return parseDecimalLogicalType(size, props)
 	}
 
@@ -540,12 +548,18 @@ func parseDecimalLogicalType(size int, props map[string]any) LogicalSchema {
 	return decType
 }
 
+// maxDecimalPrecision bounds the scale too, which each value costs a power of ten for.
+const maxDecimalPrecision = 1000
+
 func newDecimalLogicalType(size, prec, scale int) LogicalSchema {
-	if prec <= 0 {
+	if prec <= 0 || prec > maxDecimalPrecision {
 		return nil
 	}
 
 	if size > 0 {
+		if size >= 128 {
+			return nil
+		}
 		maxPrecision := int(math.Floor(math.Log10(math.Pow(2, 8*float64(size)) - 1)))
 		if prec > maxPrecision {
 			return nil

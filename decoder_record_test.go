@@ -2,6 +2,7 @@ package avro_test
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/iskorotkov/avro/v2"
@@ -394,4 +395,23 @@ func TestDecoder_RefStruct(t *testing.T) {
 	}
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func TestDecoder_TruncatedDAGStopsAtFirstError(t *testing.T) {
+	defer ConfigTeardown()
+
+	type node struct {
+		V int64 `avro:"v"`
+		A *node `avro:"a"`
+		B *node `avro:"b"`
+	}
+	schema := avro.MustParse(avro.DAGSchema(16, `"long"`))
+
+	allocs := testing.AllocsPerRun(1, func() {
+		for _, o := range decodeAllWays(avro.DefaultConfig, schema, newOf[node], []byte{0x02}) {
+			assert.ErrorIs(t, o.err, io.ErrUnexpectedEOF, o.way)
+		}
+	})
+
+	assert.Less(t, allocs, float64(1000))
 }

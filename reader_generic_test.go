@@ -3,8 +3,10 @@ package avro_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"math/big"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/iskorotkov/avro/v2"
@@ -20,6 +22,13 @@ func TestReader_ReadNext(t *testing.T) {
 		want    any
 		wantErr require.ErrorAssertionFunc
 	}{
+		{
+			name:    "Null",
+			data:    []byte{0x02},
+			schema:  "null",
+			want:    nil,
+			wantErr: require.NoError,
+		},
 		{
 			name:    "Bool",
 			data:    []byte{0x01},
@@ -248,7 +257,8 @@ func TestReader_ReadNextUnsupportedType(t *testing.T) {
 }
 
 func TestReader_ReadMapCB_StopsOnError(t *testing.T) {
-	r := avro.NewReader(bytes.NewReader([]byte{0x72}), 10) // Block count = 57
+	// OneByteReader hides the input length so the remaining-input guard does not fire first.
+	r := avro.NewReader(iotest.OneByteReader(bytes.NewReader([]byte{0x72})), 10) // Block count = 57
 
 	callbackCalls := 0
 
@@ -277,6 +287,47 @@ func TestReader_ReadArrayCB_StopsOnError(t *testing.T) {
 	require.ErrorContains(t, r.Error, "stop")
 }
 
+func TestReader_CallbackCutOffReturnsUnexpectedEOF(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := avro.MustParse(`"int"`)
+	array := func(r *avro.Reader, read func() bool) { r.ReadArrayCB(func(*avro.Reader) bool { return read() }) }
+	entries := func(r *avro.Reader, read func() bool) {
+		r.ReadMapCB(func(*avro.Reader, string) bool { return read() })
+	}
+
+	tests := []struct {
+		name      string
+		data      []byte
+		read      func(r *avro.Reader, read func() bool)
+		wantCalls int
+		wantErr   string
+	}{
+		{name: "array cut inside a block", data: []byte{0x04, 0x02}, read: array, wantCalls: 2},
+		{name: "array without its last block", data: []byte{0x02, 0x02}, read: array, wantCalls: 1},
+		{name: "map cut inside a block", data: []byte{0x04, 0x02, 'k', 0x02, 0x02, 'l'}, read: entries, wantCalls: 2},
+		{name: "map without its last block", data: []byte{0x02, 0x02, 'k', 0x02}, read: entries, wantCalls: 1},
+		{name: "map of more entries than bytes", data: append(avro.EncodeIntToBytes(1000), 0x02, 'k', 0x02), read: entries, wantErr: "block count exceeds remaining input"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			r := avro.NewReader(nil, 0).Reset(test.data)
+
+			test.read(r, func() bool {
+				calls++
+				r.ReadNext(schema)
+				return true
+			})
+
+			require.ErrorIs(t, r.Error, io.ErrUnexpectedEOF)
+			assert.ErrorContains(t, r.Error, test.wantErr)
+			assert.Equal(t, test.wantCalls, calls)
+		})
+	}
+}
+
 // On 32-bit, int(1<<32) truncates to 0 and would silently select types[0]
 // without an int64 range check. On 64-bit, the upper-bound check catches
 // it directly. The test asserts rejection on either platform.
@@ -293,4 +344,63 @@ func TestReader_ReadNextUnionIndexOutOfRange(t *testing.T) {
 
 	assert.Nil(t, got)
 	require.ErrorContains(t, r.Error, "unknown union type")
+}
+
+func TestReader_ReadNextAtCleanEndReturnsEOF(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+		data   []byte
+		values int
+	}{
+		{name: "long", schema: `"long"`, data: []byte{0x02}, values: 1},
+		{name: "null", schema: `"null"`, data: []byte{}},
+		{name: "empty record", schema: `{"type":"record","name":"E","fields":[]}`, data: []byte{}},
+		{name: "record of nulls", schema: `{"type":"record","name":"N","fields":[{"name":"a","type":"null"}]}`, data: []byte{}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := avro.NewReader(bytes.NewReader(test.data), 16)
+			schema := avro.MustParse(test.schema)
+
+			for range test.values {
+				r.ReadNext(schema)
+				require.NoError(t, r.Error)
+			}
+
+			for range 2 {
+				assert.Nil(t, r.ReadNext(schema))
+				assert.Equal(t, io.EOF, r.Error)
+			}
+		})
+	}
+}
+
+func TestReader_CallbacksChargeOnlyTheValuesTheyRead(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Each stream holds three values, and two items in each value are all that the limits allow.
+	api := avro.Config{MaxSliceAllocSize: 2, MaxMapAllocSize: 2, MaxTotalItems: 2}.Freeze()
+	schema := avro.MustParse(arrayOf(`"int"`))
+	item := block(2, 0x02)
+	reads := map[string]func(r *avro.Reader){
+		"ReadVal":  func(r *avro.Reader) { r.ReadVal(schema, new([]int)) },
+		"ReadNext": func(r *avro.Reader) { r.ReadNext(schema) },
+	}
+
+	for name, read := range reads {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			r := avro.NewReader(nil, 0, avro.WithReaderConfig(api))
+
+			r.Reset(block(3, item...)).ReadArrayCB(func(r *avro.Reader) bool { calls++; read(r); return true })
+			require.NoError(t, r.Error)
+			assert.Equal(t, 3, calls)
+
+			r.Reset(block(3, append([]byte{0x02, 'k'}, item...)...)).ReadMapCB(func(r *avro.Reader, _ string) bool { calls++; read(r); return true })
+			require.NoError(t, r.Error)
+			assert.Equal(t, 6, calls)
+		})
+	}
 }

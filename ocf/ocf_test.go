@@ -3,12 +3,16 @@ package ocf_test
 import (
 	"bytes"
 	"compress/flate"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"math"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1707,4 +1711,254 @@ func TestDecoder_BlockSizeOutOfRange(t *testing.T) {
 			assert.Contains(t, dec.Error().Error(), tc.wantMsg)
 		})
 	}
+}
+
+func TestDecoder_ForgedBlockCountExceedsRemainingInput(t *testing.T) {
+	dec, err := ocf.NewDecoder(fileOf(t, `{"type":"array","items":"long"}`, 1, ocf.Null, binary.AppendVarint(nil, 1_000_000)))
+	require.NoError(t, err)
+	require.True(t, dec.HasNext())
+
+	err = dec.Decode(new([]int64))
+
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.ErrorContains(t, err, "block count exceeds remaining input")
+}
+
+func TestDecoder_ValuesWithoutInputShareOneBudget(t *testing.T) {
+	type wide struct {
+		ID  int32 `avro:"id"`
+		Pad [8 << 10]byte
+	}
+	doubled := `{"type":"record","name":"L0","fields":[]}`
+	for i := range 9 {
+		doubled = fmt.Sprintf(`{"type":"record","name":"L%d","fields":[{"name":"a","type":%s},{"name":"b","type":"L%d"}]}`, i+1, doubled, i)
+	}
+	nulls := make([]string, 500)
+	for i := range nulls {
+		nulls[i] = fmt.Sprintf(`{"name":"n%d","type":"null"}`, i)
+	}
+	wideNulls := `{"type":"record","name":"W","fields":[` + strings.Join(nulls, ",") + `]}`
+	nested := `{"type":"record","name":"A","fields":[{"name":"b","type":{"type":"record","name":"B","fields":[{"name":"n","type":"null"}]}}]}`
+	rowOf := func(typ string) string {
+		return `{"type":"record","name":"R","fields":[{"name":"id","type":"int"},{"name":"f","type":` + typ + `}]}`
+	}
+
+	tests := []struct {
+		name    string
+		schema  string
+		limit   int
+		count   int64
+		v       any
+		want    int
+		wantErr error
+	}{
+		{name: "values of no bytes", schema: `"null"`, limit: 100, count: math.MaxInt64, v: new(any), want: 100, wantErr: avro.ErrMaxValuesWithoutInput},
+		{name: "rows that build many values", schema: rowOf(doubled), limit: 1100, count: 1000, v: new(any), want: 1, wantErr: avro.ErrMaxValuesWithoutInput},
+		{name: "rows with columns of nulls", schema: rowOf(wideNulls), limit: 600, count: 1000, v: new(any), want: 1000},
+		{name: "rows of nested records", schema: rowOf(nested), limit: 100, count: 1000, v: new(any), want: 1000},
+		{name: "rows behind pointers", schema: rowOf(`"null"`), limit: 600, count: 1000, v: new(*wide), want: 1000},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dec, err := ocf.NewDecoder(fileOf(t, test.schema, test.count, ocf.Null, make([]byte, 1000)),
+				ocf.WithDecoderConfig(avro.Config{MaxValuesWithoutInput: test.limit}.Freeze()))
+			require.NoError(t, err)
+
+			got := 0
+			for dec.HasNext() && err == nil {
+				reflect.ValueOf(test.v).Elem().SetZero()
+				if err = dec.Decode(test.v); err == nil {
+					got++
+				}
+			}
+
+			require.ErrorIs(t, err, test.wantErr)
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestDecoder_StopsAfterFailedValue(t *testing.T) {
+	dec, err := ocf.NewDecoder(fileOf(t, `"boolean"`, 3, ocf.Null, []byte{0x01, 0x05, 0x01}))
+	require.NoError(t, err)
+
+	var got bool
+	require.True(t, dec.HasNext())
+	require.NoError(t, dec.Decode(&got))
+	require.True(t, dec.HasNext())
+	decodeErr := dec.Decode(&got)
+
+	require.Error(t, decodeErr)
+	assert.False(t, dec.HasNext())
+	assert.ErrorIs(t, dec.Error(), decodeErr)
+}
+
+func TestDecoder_SnappySizeMustFitItsInput(t *testing.T) {
+	claimed := binary.AppendUvarint(nil, 1<<30)
+	dec, err := ocf.NewDecoder(fileOf(t, `"bytes"`, 1, ocf.Snappy, append(claimed, make([]byte, 8)...)))
+	require.NoError(t, err)
+
+	assert.False(t, dec.HasNext())
+	assert.ErrorContains(t, dec.Error(), "cannot hold the claimed decoded size")
+}
+
+func TestNewDecoder_KeepsTypesOfFilesApart(t *testing.T) {
+	const name = "KeepsTypesOfFilesApart"
+	defines := fileOf(t, `{"type":"fixed","name":"`+name+`","size":3}`, 1, ocf.Null, []byte("abc")).Bytes()
+
+	_, err := ocf.NewDecoder(bytes.NewReader(defines))
+	require.NoError(t, err)
+	assert.Nil(t, avro.DefaultSchemaCache.Get(name))
+
+	cache := &avro.SchemaCache{}
+	_, err = ocf.NewDecoder(bytes.NewReader(defines), ocf.WithDecoderSchemaCache(cache))
+	require.NoError(t, err)
+	assert.NotNil(t, cache.Get(name))
+}
+
+func TestNewEncoder_KeepsTypesOfAppendedFileApart(t *testing.T) {
+	const name = "KeepsTypesOfAppendedFileApart"
+	file := openFile(t, fileOf(t, `{"type":"fixed","name":"`+name+`","size":3}`, 1, ocf.Null, []byte("abc")).Bytes())
+
+	for _, cache := range []*avro.SchemaCache{avro.DefaultSchemaCache, {}} {
+		_, err := file.Seek(0, io.SeekStart)
+		require.NoError(t, err)
+		_, err = ocf.NewEncoder(`"int"`, file, ocf.WithEncoderSchemaCache(cache))
+		require.NoError(t, err)
+		assert.Equal(t, cache == avro.DefaultSchemaCache, cache.Get(name) == nil)
+	}
+}
+
+func TestNewEncoder_DefaultsOfAppendedFile(t *testing.T) {
+	schemaOf := func(items, def string) string {
+		return `{"type":"record","name":"R","fields":[{"name":"a","type":"long"},{"name":"b","type":{"type":"array","items":` + items + `}` + def + `}]}`
+	}
+	short, long := strings.Repeat("x", 100), strings.Repeat("x", 5000)
+	withShort := schemaOf(`"string"`, `,"default":["`+short+`"]`)
+	withLong := schemaOf(`"string"`, `,"default":["`+long+`"]`)
+	withBranches := schemaOf(`["boolean","null"]`, `,"default":[`+strings.TrimSuffix(strings.Repeat("true,", 4000), ",")+`]`)
+
+	tests := []struct {
+		name      string
+		marshaler func(avro.Schema) ([]byte, error)
+		existing  string
+		own       string
+		want      string
+		wantErr   string
+	}{
+		{name: "small defaults of the file", marshaler: ocf.FullSchemaMarshaler, existing: withShort, own: `"long"`, want: short},
+		{name: "long default of the file", marshaler: ocf.FullSchemaMarshaler, existing: withLong, own: `"long"`, wantErr: "cannot append: field defaults"},
+		{name: "default of the file with many union branches", marshaler: ocf.FullSchemaMarshaler, existing: withBranches, own: `"long"`, wantErr: "cannot append: field defaults"},
+		{name: "long default of the program", marshaler: ocf.FullSchemaMarshaler, existing: withLong, own: withLong, want: long},
+		{name: "defaults the file lacks", marshaler: ocf.DefaultSchemaMarshaler, existing: withShort, own: withShort, want: short},
+		{name: "defaults the program lacks", marshaler: ocf.FullSchemaMarshaler, existing: withShort, own: schemaOf(`"string"`, ""), want: short},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			existing := &bytes.Buffer{}
+			enc, err := ocf.NewEncoder(test.existing, existing, ocf.WithSchemaMarshaler(test.marshaler))
+			require.NoError(t, err)
+			require.NoError(t, enc.Encode(map[string]any{"a": int64(1)}))
+			require.NoError(t, enc.Close())
+			file := openFile(t, existing.Bytes())
+
+			enc, err = ocf.NewEncoder(test.own, file)
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, enc.Encode(map[string]any{"a": int64(2)}))
+			require.NoError(t, enc.Close())
+
+			_, err = file.Seek(0, io.SeekStart)
+			require.NoError(t, err)
+			dec, err := ocf.NewDecoder(file)
+			require.NoError(t, err)
+			for want := int64(1); want <= 2; want++ {
+				var got map[string]any
+				require.True(t, dec.HasNext())
+				require.NoError(t, dec.Decode(&got))
+				assert.Equal(t, map[string]any{"a": want, "b": []any{test.want}}, got)
+			}
+			assert.False(t, dec.HasNext())
+			assert.NoError(t, dec.Error())
+		})
+	}
+}
+
+func TestNewEncoderWithSchema_AppendsWithoutSchema(t *testing.T) {
+	file := openFile(t, fileOf(t, `"boolean"`, 1, ocf.Null, []byte{0x01}).Bytes())
+
+	enc, err := ocf.NewEncoderWithSchema(nil, file)
+
+	require.NoError(t, err)
+	require.NoError(t, enc.Encode(true))
+	require.NoError(t, enc.Close())
+}
+
+func TestNewEncoder_RefusesFileCutInsideBlock(t *testing.T) {
+	const rows = 100
+	whole := fileOf(t, `"boolean"`, rows, ocf.Null, make([]byte, rows)).Bytes()
+	header := len(whole) - 2 - 2 - rows - 16
+	for cut := header + 1; cut < len(whole); cut++ {
+		_, err := ocf.NewEncoder(`"boolean"`, openFile(t, whole[:cut]))
+
+		assert.Error(t, err, "cut at %d of %d", cut, len(whole))
+	}
+}
+
+// fileOf returns a file whose only block claims count values and holds data.
+func fileOf(t *testing.T, schema string, count int64, codec ocf.CodecName, data []byte) *bytes.Buffer {
+	t.Helper()
+
+	sync := [16]byte{1}
+	buf := &bytes.Buffer{}
+	enc, err := ocf.NewEncoder(schema, buf, ocf.WithCodec(codec), ocf.WithSyncBlock(sync), ocf.WithEncoderSchemaCache(&avro.SchemaCache{}))
+	require.NoError(t, err)
+	require.NoError(t, enc.Close())
+
+	w := avro.NewWriter(buf, 0)
+	w.WriteLong(count)
+	w.WriteBytes(data)
+	_, _ = w.Write(sync[:])
+	require.NoError(t, w.Flush())
+	return buf
+}
+
+func openFile(t *testing.T, content []byte) *os.File {
+	t.Helper()
+
+	file, err := os.Create(filepath.Join(t.TempDir(), "file.avro"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	_, err = file.Write(content)
+	require.NoError(t, err)
+	_, err = file.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	return file
+}
+
+func TestDecoder_BlockWithFewerValuesThanItCounts(t *testing.T) {
+	var buf bytes.Buffer
+	enc, err := ocf.NewEncoder(`"long"`, &buf)
+	require.NoError(t, err)
+	require.NoError(t, enc.Encode(int64(1)))
+	require.NoError(t, enc.Close())
+	file := buf.Bytes()
+	const blockTail = 1 + 16
+	file[len(file)-blockTail-2] = 4
+
+	dec, err := ocf.NewDecoder(bytes.NewReader(file))
+	require.NoError(t, err)
+
+	var got int64
+	require.True(t, dec.HasNext())
+	require.NoError(t, dec.Decode(&got))
+	require.True(t, dec.HasNext())
+	require.ErrorIs(t, dec.Decode(&got), io.ErrUnexpectedEOF)
+	assert.False(t, dec.HasNext())
+	require.ErrorIs(t, dec.Error(), io.ErrUnexpectedEOF)
 }

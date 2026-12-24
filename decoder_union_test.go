@@ -2,7 +2,10 @@ package avro_test
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -1057,4 +1060,201 @@ func TestDecoder_UnionInterfaceInvalidSchema(t *testing.T) {
 	err := dec.Decode(&got)
 
 	assert.Error(t, err)
+}
+
+func TestDecoder_IndexIsCheckedTheSameOnEveryPath(t *testing.T) {
+	defer ConfigTeardown()
+
+	const (
+		enum  = `{"type":"enum","name":"E","symbols":["foo","bar"]}`
+		union = `["null","int","string"]`
+	)
+	tests := []struct {
+		name      string
+		fieldType string
+		data      []byte
+		wantErr   string
+	}{
+		{name: "first symbol", fieldType: enum, data: []byte{0x00}},
+		{name: "symbol padded to five bytes", fieldType: enum, data: []byte{0x82, 0x80, 0x80, 0x80, 0x00}},
+		{name: "past the last symbol", fieldType: enum, data: []byte{0x04}, wantErr: "unknown enum symbol"},
+		{name: "negative symbol", fieldType: enum, data: []byte{0x01}, wantErr: "unknown enum symbol"},
+		{name: "symbol with bits above 32", fieldType: enum, data: []byte{0x82, 0x80, 0x80, 0x80, 0x10}, wantErr: "unknown enum symbol"},
+		{name: "symbol longer than five bytes", fieldType: enum, data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x00}, wantErr: "unknown enum symbol"},
+		{name: "first branch", fieldType: union, data: []byte{0x00}},
+		{name: "branch padded to six bytes", fieldType: union, data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x00}},
+		{name: "past the last branch", fieldType: union, data: []byte{0x06}, wantErr: "unknown union type"},
+		{name: "negative branch", fieldType: union, data: []byte{0x01}, wantErr: "unknown union type"},
+		{name: "branch with bits above 32", fieldType: union, data: []byte{0x80, 0x80, 0x80, 0x80, 0x30}, wantErr: "unknown union type"},
+		{name: "branch above the int range", fieldType: union, data: []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40}, wantErr: "unknown union type"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			targets := []func() any{newOf[outer[string]], newOf[outer[testEnumTextUnmarshaler]]}
+			if test.fieldType == union {
+				targets = []func() any{newOf[outer[any]]}
+			}
+			for _, newTyped := range targets {
+				for _, o := range decodeAllWays(avro.DefaultConfig, recordOf(test.fieldType), newTyped, test.data) {
+					if test.wantErr == "" {
+						assert.NoError(t, o.err, o.way)
+						continue
+					}
+					assert.ErrorContains(t, o.err, test.wantErr, o.way)
+				}
+			}
+		})
+	}
+}
+
+func TestDecoder_UnionOfRegisteredPointers(t *testing.T) {
+	defer ConfigTeardown()
+
+	type small struct {
+		A int32 `avro:"a"`
+	}
+	avro.Register("small", &small{})
+	schema := avro.MustParse(arrayOf(`["null",{"type":"record","name":"small","fields":[{"name":"a","type":"int"}]}]`))
+
+	var got []any
+	require.NoError(t, avro.Unmarshal(schema, block(1000, 0x02, 0x0E), &got))
+
+	assert.Equal(t, slices.Repeat([]any{&small{A: 7}}, 1000), got)
+}
+
+func TestDecoder_UnionOfRegisteredStructOfOnePointer(t *testing.T) {
+	defer ConfigTeardown()
+
+	type pointer struct {
+		A *int `avro:"a"`
+		_ struct{}
+	}
+	type single struct{ pointer }
+	avro.Register("single", single{})
+	schema := avro.MustParse(`["null","int",{"type":"record","name":"single","fields":[{"name":"a","type":["null","int"]}]}]`)
+
+	var got any
+	require.NoError(t, avro.Unmarshal(schema, []byte{0x04, 0x02, 0x0E}, &got))
+
+	assert.Equal(t, single{pointer{A: new(7)}}, got)
+}
+
+func TestDecoder_ConvertersSeeOnlyWholeValues(t *testing.T) {
+	defer ConfigTeardown()
+
+	api := avro.Config{}.Freeze()
+	api.RegisterTypeConverters(
+		avro.TypeConversionFuncs{AvroType: avro.String, DecoderTypeConversion: func(in any, _ avro.Schema) (any, error) { return in.(string), nil }},
+		avro.TypeConversionFuncs{AvroType: avro.Union, DecoderTypeConversion: func(in any, _ avro.Schema) (any, error) { return in.(map[string]any)["string"].(string), nil }},
+	)
+	tests := []struct {
+		name   string
+		schema string
+		data   []byte
+		v      any
+	}{
+		{name: "string", schema: `"string"`, data: []byte{0x04, 'a'}, v: new(any)},
+		{name: "union", schema: `["int","string"]`, data: []byte{0x02, 0x04, 'a'}, v: new(any)},
+		{name: "union held as a converter", schema: `["int","string"]`, data: []byte{0x02, 0x04, 'a'}, v: new(*UnionRecord)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.ErrorIs(t, api.Unmarshal(avro.MustParse(test.schema), test.data, test.v), io.ErrUnexpectedEOF)
+		})
+	}
+}
+
+func TestDecoder_UnionConvertedToTheTypeOfItsField(t *testing.T) {
+	defer ConfigTeardown()
+
+	i := 14
+	tests := []struct {
+		name      string
+		branch    string
+		converted any
+		got       any
+		want      any
+		wantErr   string
+	}{
+		{name: "value", branch: "int", converted: 14, got: new(*int), want: new(new(14))},
+		{name: "pointer", branch: "int", converted: &i, got: new(*int), want: new(&i)},
+		{name: "nothing", branch: "int", converted: nil, got: new(new(1)), want: new(*int)},
+		{name: "other number type", branch: "int", converted: int64(14), got: new(*int32), want: new(new(int32(14)))},
+		{name: "any", branch: "int", converted: "a", got: new(*any), want: new(new(any("a")))},
+		{name: "text as bytes", branch: "bytes", converted: "a", got: new([]byte), want: new([]byte("a"))},
+		{name: "number that does not fit", branch: "int", converted: int64(1) << 40, got: new(*int32), wantErr: "type converter returned int64 for int32"},
+		{name: "number for text", branch: "string", converted: 65, got: new(*string), wantErr: "type converter returned int for string"},
+		{name: "text for a number", branch: "int", converted: "a", got: new(*int), wantErr: "type converter returned string for int"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			api := avro.Config{}.Freeze()
+			api.RegisterTypeConverters(avro.TypeConversionFuncs{
+				AvroType:              avro.Union,
+				DecoderTypeConversion: func(any, avro.Schema) (any, error) { return test.converted, nil },
+			})
+
+			err := api.Unmarshal(avro.MustParse(`["null","`+test.branch+`"]`), []byte{0x02, 0x00}, test.got)
+
+			if test.wantErr != "" {
+				assert.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.want, test.got)
+		})
+	}
+}
+
+func TestDecoder_UnionIntoUnsupportedType(t *testing.T) {
+	defer ConfigTeardown()
+
+	type inner struct{ A, B int64 }
+	type pair struct {
+		ID    int32 `avro:"id"`
+		F     inner `avro:"f"`
+		After int64
+	}
+	const record = `{"type":"record","name":"I","fields":[{"name":"A","type":"long"},{"name":"B","type":"long"}]}`
+	held := pair{ID: 1, F: inner{A: 8, B: 9}, After: 7}
+	tests := []struct {
+		name      string
+		union     string
+		data      []byte
+		got, want any
+	}{
+		{name: "struct for a nullable record", union: `["null",` + record + `]`, data: []byte{0x02, 0x02, 0x04}, got: new(held), want: &held},
+		{name: "struct for null", union: `["null",` + record + `]`, data: []byte{0x00}, got: new(held), want: &held},
+		{name: "struct for several types", union: `["null","int",` + record + `]`, data: []byte{0x04, 0x02, 0x04}, got: new(held), want: &held},
+		{name: "map of another interface", union: `["null","int","string"]`, data: []byte{0x02, 0x02}, got: new(row[map[string]fmt.Stringer]), want: &row[map[string]fmt.Stringer]{ID: 1}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := avro.Unmarshal(avro.MustParse(rowSchema(test.union)), append([]byte{0x02}, test.data...), test.got)
+
+			assert.ErrorContains(t, err, "unsupported for Avro union")
+			assert.Equal(t, test.want, test.got)
+		})
+	}
+}
+
+func TestDecoder_UnionInterfaceBuildsNestedUnionsOnce(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Only the first branch of each level has a registered type, so all are decoded as generic values.
+	avro.Register("array:union", []any{})
+	schema := `["int","string"]`
+	for i := range 40 {
+		schema = fmt.Sprintf(`[{"type":"array","items":%s},{"type":"fixed","name":"F%d","size":2}]`, schema, i)
+	}
+
+	var got any
+	err := avro.Unmarshal(avro.MustParse(schema), []byte{0x00, 0x00}, &got)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"array": []any{}}, got)
 }

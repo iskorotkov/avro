@@ -23,7 +23,15 @@ jobs:
         target:
           - name: FuzzDecoder
             pkg: .
+          - name: FuzzDecoderDefaultConfig
+            pkg: .
+          - name: FuzzDecoderRecursive
+            pkg: .
           - name: FuzzSchemaParse
+            pkg: .
+          - name: FuzzSchemaFacts
+            pkg: .
+          - name: FuzzDecoderMemory
             pkg: .
           - name: FuzzOCFReader
             pkg: ./ocf
@@ -48,7 +56,7 @@ jobs:
           FUZZ_PKG: ${{ matrix.target.pkg }}
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: "0"
-        run: go test -run=^$ -fuzz="^${FUZZ_NAME}$" -fuzztime="${FUZZTIME}" -parallel=1 -v "${FUZZ_PKG}"
+        run: go test -run=^$ -fuzz="^${FUZZ_NAME}$" -fuzztime="${FUZZTIME}" -fuzzminimizetime=5s -parallel=1 -v "${FUZZ_PKG}"
 
       - name: Show failing seed
         if: failure()

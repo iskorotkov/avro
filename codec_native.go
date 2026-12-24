@@ -1,6 +1,7 @@
 package avro
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -164,7 +165,7 @@ func createDecoderOfNative(schema *PrimitiveSchema, typ reflect2.Type) ValDecode
 			}
 		case typ.Type1().ConvertibleTo(ratType) && st == Bytes && lt == Decimal:
 			dec := ls.(*DecimalLogicalSchema)
-			return &bytesDecimalCodec{prec: dec.Precision(), scale: dec.Scale()}
+			return newBytesDecimalCodec(dec)
 
 		default:
 			break
@@ -182,7 +183,7 @@ func createDecoderOfNative(schema *PrimitiveSchema, typ reflect2.Type) ValDecode
 		}
 		dec := ls.(*DecimalLogicalSchema)
 
-		return &bytesDecimalPtrCodec{prec: dec.Precision(), scale: dec.Scale()}
+		return &bytesDecimalPtrCodec{newBytesDecimalCodec(dec)}
 	}
 
 	return &errorDecoder{err: fmt.Errorf("avro: %s is unsupported for Avro %s", typ.String(), schema.Type())}
@@ -310,10 +311,10 @@ func createEncoderOfNative(schema *PrimitiveSchema, typ reflect2.Type) ValEncode
 			return &timestampMicrosCodec{local: true}
 		case isTime && st == Long && lt == LocalTimestampNanos:
 			return &timestampNanosCodec{local: true}
-		case typ.Type1().ConvertibleTo(ratType) && st != Bytes || lt == Decimal:
+		case typ.Type1().ConvertibleTo(ratType) && st == Bytes && lt == Decimal:
 			ls := getLogicalSchema(schema)
 			dec := ls.(*DecimalLogicalSchema)
-			return &bytesDecimalCodec{prec: dec.Precision(), scale: dec.Scale()}
+			return newBytesDecimalCodec(dec)
 		default:
 			break
 		}
@@ -331,7 +332,7 @@ func createEncoderOfNative(schema *PrimitiveSchema, typ reflect2.Type) ValEncode
 		}
 		dec := ls.(*DecimalLogicalSchema)
 
-		return &bytesDecimalPtrCodec{prec: dec.Precision(), scale: dec.Scale()}
+		return &bytesDecimalPtrCodec{newBytesDecimalCodec(dec)}
 	}
 
 	return &errorEncoder{err: fmt.Errorf("avro: %s is unsupported for Avro %s", typ.String(), schema.Type())}
@@ -693,32 +694,41 @@ func (c *timeMicrosCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 
 var one = big.NewInt(1)
 
+func newBytesDecimalCodec(dec *DecimalLogicalSchema) *bytesDecimalCodec {
+	return &bytesDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), units: powerOfTen(dec.Scale())}
+}
+
 type bytesDecimalCodec struct {
 	prec  int
 	scale int
+	// units is how many units of the last decimal place make one.
+	units *big.Int
 }
 
 func (c *bytesDecimalCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	b := r.ReadBytes()
-	if i := (&big.Int{}).SetBytes(b); len(b) > 0 && b[0]&0x80 > 0 {
-		i.Sub(i, new(big.Int).Lsh(one, uint(len(b))*8))
+	if r.Error != nil {
+		return
 	}
-	*(**big.Rat)(ptr) = ratFromBytes(b, c.scale)
+	// A new value is assigned, since a copy of the old one shares its memory.
+	*(*big.Rat)(ptr) = *ratFromBytes(b, c.units)
 }
 
-func ratFromBytes(b []byte, scale int) *big.Rat {
+func ratFromBytes(b []byte, units *big.Int) *big.Rat {
 	num := (&big.Int{}).SetBytes(b)
 	if len(b) > 0 && b[0]&0x80 > 0 {
 		num.Sub(num, new(big.Int).Lsh(one, uint(len(b))*8))
 	}
-	denom := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)
-	return new(big.Rat).SetFrac(num, denom)
+	return new(big.Rat).SetFrac(num, units)
+}
+
+func powerOfTen(n int) *big.Int {
+	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
 }
 
 func (c *bytesDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	r := (*big.Rat)(ptr)
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.scale)), nil)
-	i := (&big.Int{}).Mul(r.Num(), scale)
+	i := (&big.Int{}).Mul(r.Num(), c.units)
 	i = i.Div(i, r.Denom())
 
 	if numDigits, ok := checkDecimalPrecision(i, c.prec); !ok {
@@ -750,48 +760,22 @@ func (c *bytesDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 }
 
 type bytesDecimalPtrCodec struct {
-	prec  int
-	scale int
+	*bytesDecimalCodec
 }
 
 func (c *bytesDecimalPtrCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	b := r.ReadBytes()
-	if i := (&big.Int{}).SetBytes(b); len(b) > 0 && b[0]&0x80 > 0 {
-		i.Sub(i, new(big.Int).Lsh(one, uint(len(b))*8))
+	if r.Error != nil {
+		return
 	}
-	*(**big.Rat)(ptr) = ratFromBytes(b, c.scale)
+	*(**big.Rat)(ptr) = ratFromBytes(b, c.units)
 }
 
 func (c *bytesDecimalPtrCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	r := *(**big.Rat)(ptr)
-	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(c.scale)), nil)
-	i := (&big.Int{}).Mul(r.Num(), scale)
-	i = i.Div(i, r.Denom())
-
-	if numDigits, ok := checkDecimalPrecision(i, c.prec); !ok {
-		w.Error = fmt.Errorf(
-			"avro: cannot encode %v as Avro bytes.decimal with precision=%d, has %d significant digits",
-			r.FloatString(c.scale),
-			c.prec,
-			numDigits,
-		)
+	if r == nil {
+		w.Error = errors.New("avro: cannot encode nil pointer")
 		return
 	}
-
-	var b []byte
-	switch i.Sign() {
-	case 0:
-		b = []byte{0}
-
-	case 1:
-		b = i.Bytes()
-		if b[0]&0x80 > 0 {
-			b = append([]byte{0}, b...)
-		}
-
-	case -1:
-		length := uint(i.BitLen()/8+1) * 8
-		b = i.Add(i, (&big.Int{}).Lsh(one, length)).Bytes()
-	}
-	w.WriteBytes(b)
+	c.bytesDecimalCodec.Encode(unsafe.Pointer(r), w)
 }

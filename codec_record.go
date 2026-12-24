@@ -11,20 +11,32 @@ import (
 	"github.com/modern-go/reflect2"
 )
 
-func createDecoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
+func createDecoderOfRecord(d *decoderContext, schema *RecordSchema, typ reflect2.Type) ValDecoder {
+	key := contextKey{schema: schema, rtype: typ.RType()}
+
+	// Registered before its fields are built, so a field that holds the record again reaches it.
 	switch typ.Kind() {
 	case reflect.Struct:
-		return decoderOfStruct(d, schema, typ)
+		dec := &structDecoder{typ: typ, levels: levelsOf(schema)}
+		d.decoders[key] = dec
+		dec.fields = structDecoderFields(d, schema, typ)
+		return dec
 
 	case reflect.Map:
-		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
-			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
+		mapType := typ.(reflect2.MapType)
+		if mapType.Key().Kind() != reflect.String || mapType.Elem().Kind() != reflect.Interface {
 			break
 		}
-		return decoderOfRecord(d, schema, typ)
+		dec := &recordMapDecoder{mapType: typ.(*reflect2.UnsafeMapType), elemType: mapType.Elem(), levels: levelsOf(schema)}
+		d.decoders[key] = dec
+		dec.fields = recordMapDecoderFields(d, schema, dec.elemType)
+		return dec
 
 	case reflect.Pointer:
-		return decoderOfPtr(d, schema, typ)
+		deferred := &deferDecoder{}
+		d.decoders[key] = deferred
+		deferred.decoder = decoderOfPtr(d, schema, typ)
+		return deferred.decoder
 
 	case reflect.Interface:
 		if ifaceType, ok := typ.(*reflect2.UnsafeIFaceType); ok {
@@ -54,16 +66,19 @@ func createEncoderOfRecord(e *encoderContext, schema *RecordSchema, typ reflect2
 	return &errorEncoder{err: fmt.Errorf("avro: %s is unsupported for avro %s", typ.String(), schema.Type())}
 }
 
-func decoderOfStruct(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
-	rec := schema.(*RecordSchema)
-	structDesc := describeStruct(d.cfg.getTagKey(), typ)
+func structDecoderFields(d *decoderContext, rec *RecordSchema, typ reflect2.Type) []*structFieldDecoder {
+	structDesc, ok := d.structs[typ.RType()]
+	if !ok {
+		structDesc = describeStruct(d.cfg.getTagKey(), typ)
+		d.structs[typ.RType()] = structDesc
+	}
 
 	fields := make([]*structFieldDecoder, 0, len(rec.Fields()))
 
 	for _, field := range rec.Fields() {
 		if field.action == FieldIgnore {
 			fields = append(fields, &structFieldDecoder{
-				decoder: createSkipDecoder(field.Type()),
+				decoder: createSkipDecoder(field.Type(), d.skips),
 			})
 			continue
 		}
@@ -89,7 +104,7 @@ func decoderOfStruct(d *decoderContext, schema Schema, typ reflect2.Type) ValDec
 			}
 
 			fields = append(fields, &structFieldDecoder{
-				decoder: createSkipDecoder(field.Type()),
+				decoder: createSkipDecoder(field.Type(), d.skips),
 			})
 			continue
 		}
@@ -112,7 +127,7 @@ func decoderOfStruct(d *decoderContext, schema Schema, typ reflect2.Type) ValDec
 		})
 	}
 
-	return &structDecoder{typ: typ, fields: fields}
+	return fields
 }
 
 type structFieldStep struct {
@@ -127,14 +142,25 @@ type structFieldDecoder struct {
 
 type structDecoder struct {
 	typ    reflect2.Type
+	levels int
 	fields []*structFieldDecoder
 }
 
 func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if d.levels > 0 {
+		if !r.enterNested(d.levels) {
+			return
+		}
+		defer r.leaveNested(d.levels)
+	}
+
 	for _, field := range d.fields {
 		// Skip case
 		if field.field == nil {
 			field.decoder.Decode(nil, r)
+			if r.Error != nil {
+				return
+			}
 			continue
 		}
 
@@ -148,7 +174,11 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 			if step.isPointer {
 				if *(*unsafe.Pointer)(fieldPtr) == nil {
-					newPtr := step.field.Type().(*reflect2.UnsafePtrType).Elem().UnsafeNew()
+					elemType := step.field.Type().(*reflect2.UnsafePtrType).Elem()
+					newPtr := r.newValue(elemType)
+					if newPtr == nil {
+						return
+					}
 					*(*unsafe.Pointer)(fieldPtr) = newPtr
 				}
 
@@ -157,11 +187,11 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		}
 		field.decoder.Decode(fieldPtr, r)
 
-		if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-			for _, step := range field.field {
-				r.Error = fmt.Errorf("%s: %w", step.field.Name(), r.Error)
-				return
+		if r.Error != nil {
+			if !errors.Is(r.Error, io.EOF) {
+				r.Error = addContext(r.Error, field.field[0].field.Name())
 			}
+			return
 		}
 	}
 }
@@ -193,14 +223,9 @@ func encoderOfStruct(e *encoderContext, rec *RecordSchema, typ reflect2.Type) Va
 				continue
 			}
 
-			if field.Type().Type() == Union && field.Type().(*UnionSchema).Nullable() {
-				defaultType := reflect2.TypeOf(&def)
-				fields = append(fields, &structFieldEncoder{
-					defaultPtr: reflect2.PtrOf(&def),
-					encoder:    encoderOfNullableUnion(e, field.Type(), defaultType),
-				})
-				continue
-			}
+			// A null default is that of a union whose first branch is null.
+			fields = append(fields, &structFieldEncoder{encoder: firstBranchEncoder{}})
+			continue
 		}
 
 		defaultType := reflect2.TypeOf(def)
@@ -214,6 +239,12 @@ func encoderOfStruct(e *encoderContext, rec *RecordSchema, typ reflect2.Type) Va
 		})
 	}
 	return &structEncoder{typ: typ, fields: fields}
+}
+
+type firstBranchEncoder struct{}
+
+func (firstBranchEncoder) Encode(_ unsafe.Pointer, w *Writer) {
+	w.WriteInt(0)
 }
 
 type structFieldEncoder struct {
@@ -256,24 +287,21 @@ func (e *structEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 
 		if w.Error != nil && !errors.Is(w.Error, io.EOF) {
 			for _, step := range field.field {
-				w.Error = fmt.Errorf("%s: %w", step.field.Name(), w.Error)
+				w.Error = addContext(w.Error, step.field.Name())
 				return
 			}
 		}
 	}
 }
 
-func decoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
-	rec := schema.(*RecordSchema)
-	mapType := typ.(*reflect2.UnsafeMapType)
-
+func recordMapDecoderFields(d *decoderContext, rec *RecordSchema, elemType reflect2.Type) []recordMapDecoderField {
 	fields := make([]recordMapDecoderField, len(rec.Fields()))
 	for i, field := range rec.Fields() {
 		switch field.action {
 		case FieldIgnore:
 			fields[i] = recordMapDecoderField{
 				name:    field.Name(),
-				decoder: createSkipDecoder(field.Type()),
+				decoder: createSkipDecoder(field.Type(), d.skips),
 				skip:    true,
 			}
 			continue
@@ -281,7 +309,7 @@ func decoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDec
 			if field.hasDef {
 				fields[i] = recordMapDecoderField{
 					name:    field.Name(),
-					decoder: createDefaultDecoder(d, field, mapType.Elem()),
+					decoder: createDefaultDecoder(d, field, elemType),
 				}
 				continue
 			}
@@ -289,15 +317,11 @@ func decoderOfRecord(d *decoderContext, schema Schema, typ reflect2.Type) ValDec
 
 		fields[i] = recordMapDecoderField{
 			name:    field.Name(),
-			decoder: decoderOfType(d, field.Type(), mapType.Elem()),
+			decoder: decoderOfType(d, field.Type(), elemType),
 		}
 	}
 
-	return &recordMapDecoder{
-		mapType:  mapType,
-		elemType: mapType.Elem(),
-		fields:   fields,
-	}
+	return fields
 }
 
 type recordMapDecoderField struct {
@@ -309,26 +333,36 @@ type recordMapDecoderField struct {
 type recordMapDecoder struct {
 	mapType  *reflect2.UnsafeMapType
 	elemType reflect2.Type
+	levels   int
 	fields   []recordMapDecoderField
 }
 
 func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	if d.levels > 0 {
+		if !r.enterNested(d.levels) {
+			return
+		}
+		defer r.leaveNested(d.levels)
+	}
+
 	if d.mapType.UnsafeIsNil(ptr) {
-		d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(len(d.fields)))
+		d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(preallocFields(len(d.fields), d.levels)))
 	}
 
 	for _, field := range d.fields {
 		elemPtr := d.elemType.UnsafeNew()
 		field.decoder.Decode(elemPtr, r)
+		if r.Error != nil {
+			if !errors.Is(r.Error, io.EOF) {
+				r.Error = addContext(r.Error, d.mapType.String())
+			}
+			return
+		}
 		if field.skip {
 			continue
 		}
 
 		d.mapType.UnsafeSetIndex(ptr, reflect2.PtrOf(field), elemPtr)
-	}
-
-	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.Error = fmt.Errorf("%v: %w", d.mapType, r.Error)
 	}
 }
 
@@ -407,7 +441,7 @@ func (e *recordMapEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 		field.encoder.Encode(valPtr, w)
 
 		if w.Error != nil && !errors.Is(w.Error, io.EOF) {
-			w.Error = fmt.Errorf("%s: %w", field.name, w.Error)
+			w.Error = addContext(w.Error, field.name)
 			return
 		}
 	}

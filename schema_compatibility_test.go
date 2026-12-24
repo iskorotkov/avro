@@ -2,9 +2,12 @@ package avro_test
 
 import (
 	"math/big"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/stretchr/testify/assert"
@@ -1032,4 +1035,235 @@ func TestSchemaCompatibility_ResolveWithEnums(t *testing.T) {
 	assert.NoError(t, err)
 
 	assert.Equal(t, "D", got)
+}
+
+func TestSchemaCompatibility_ResolveFillsDefaultsAsTheFieldAllows(t *testing.T) {
+	defer ConfigTeardown()
+
+	const field = `{"name":"a","type":"boolean"}`
+	schema := resolve(t,
+		arrayOf(`{"type":"record","name":"R","fields":[`+field+`,
+			{"name":"null","type":["null","string"],"default":null},
+			{"name":"text","type":["string","null"],"default":"unknown"},
+			{"name":"time","type":"string","default":""},
+			{"name":"address","type":{"type":"record","name":"A","fields":[{"name":"city","type":"string","default":"unknown city"}]},"default":{}}]}`),
+		arrayOf(`{"type":"record","name":"R","fields":[`+field+`]}`))
+	type address struct {
+		City string `avro:"city"`
+	}
+	type record struct {
+		A       bool      `avro:"a"`
+		Null    string    `avro:"null"`
+		Text    *string   `avro:"text"`
+		Time    time.Time `avro:"time"`
+		Address address   `avro:"address"`
+	}
+
+	var got []record
+	require.NoError(t, avro.Config{MaxValuesWithoutInput: 300}.Freeze().Unmarshal(schema, block(200, 0x00), &got))
+
+	require.Len(t, got, 200)
+	assert.Equal(t, record{Text: new("unknown"), Address: address{City: "unknown city"}}, got[199])
+}
+
+func TestSchemaCompatibility_ResolvedSchemasKeepTheirOwnDecoders(t *testing.T) {
+	defer ConfigTeardown()
+
+	type record struct {
+		A int `avro:"a"`
+		X int `avro:"x"`
+	}
+	schemaOf := func(fields string) string {
+		return arrayOf(`{"type":"record","name":"R","fields":[{"name":"a","type":"int"}` + fields + `]}`)
+	}
+	tests := []struct {
+		name   string
+		fields string
+		want   record
+	}{
+		{name: "without x", want: record{A: 1}},
+		{name: "with x", fields: `,{"name":"x","type":"int"}`, want: record{A: 1, X: 2}},
+		{name: "x under another name", fields: `,{"name":"y","type":"int","aliases":["x"]}`, want: record{A: 1, X: 2}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := resolve(t, schemaOf(test.fields), schemaOf(`,{"name":"x","type":"int"}`))
+
+			var got []record
+			require.NoError(t, avro.Unmarshal(schema, block(1, 0x02, 0x04), &got))
+
+			assert.Equal(t, []record{test.want}, got)
+		})
+	}
+}
+
+func TestSchemaCompatibility_DefaultsCountTowardTheLimits(t *testing.T) {
+	defer ConfigTeardown()
+
+	const collections = `{"name":"b","type":{"type":"array","items":"int"},"default":[1,2,3]},{"name":"m","type":{"type":"map","values":"int"},"default":{"x":1,"y":2}}`
+	filled := map[string]any{"b": []any{1, 2, 3}, "m": map[string]any{"x": 1, "y": 2}}
+	repeated := func(n int, item, typ string) string {
+		return `{"name":"d","type":` + arrayOf(typ) + `,"default":[` + strings.TrimSuffix(strings.Repeat(item+",", n), ",") + `]}`
+	}
+	text := strings.Repeat("x", 1000)
+
+	tests := []struct {
+		name     string
+		cfg      avro.Config
+		fields   string
+		defaults string
+		data     []byte
+		want     any
+		wantErr  error
+	}{
+		{name: "items at the total limit", cfg: avro.Config{MaxTotalItems: 12}, defaults: collections, data: block(2), want: []any{filled, filled}},
+		{name: "items over the total limit", cfg: avro.Config{MaxTotalItems: 11}, defaults: collections, data: block(2), wantErr: avro.ErrMaxTotalItems},
+		{name: "longer than the limits of an array and a map", cfg: avro.Config{MaxSliceAllocSize: 1, MaxMapAllocSize: 1}, defaults: collections, data: block(1), want: []any{filled}},
+		{name: "nulls count once", cfg: avro.Config{MaxValuesWithoutInput: 700}, defaults: repeated(600, "null", `"null"`), data: block(1), want: []any{map[string]any{"d": slices.Repeat([]any{nil}, 600)}}},
+		{
+			name:     "small defaults behind the bytes of their item",
+			cfg:      avro.Config{MaxValuesWithoutInput: 10},
+			fields:   `{"name":"a","type":"int"}`,
+			defaults: `{"name":"x","type":"int","default":0},{"name":"y","type":"int","default":0},{"name":"z","type":"int","default":0}`,
+			data:     block(20, 0x02),
+			want:     slices.Repeat([]any{map[string]any{"a": 1, "x": 0, "y": 0, "z": 0}}, 20),
+		},
+		{
+			name:     "null defaults that the bytes of a block pay for",
+			cfg:      avro.Config{MaxValuesWithoutInput: 1000},
+			fields:   `{"name":"a","type":"string"}`,
+			defaults: numbered(8, `{"name":"n%d","type":["null","int"],"default":null}`),
+			data:     block(1000, 0x04, 'a', 'b'),
+			want:     slices.Repeat([]any{map[string]any{"a": "ab", "n0": nil, "n1": nil, "n2": nil, "n3": nil, "n4": nil, "n5": nil, "n6": nil, "n7": nil}}, 1000),
+		},
+		{name: "long string shares its bytes", cfg: avro.Config{MaxValuesWithoutInput: 4000}, defaults: `{"name":"s","type":"string","default":"` + text + `"}`, data: block(100), want: slices.Repeat([]any{map[string]any{"s": text}}, 100)},
+		{name: "long bytes are copied", cfg: avro.Config{MaxValuesWithoutInput: 50_000}, defaults: `{"name":"s","type":"bytes","default":"` + text + `"}`, data: block(100), wantErr: avro.ErrMaxValuesWithoutInput},
+		{name: "many values", cfg: avro.Config{MaxValuesWithoutInput: 50_000}, defaults: repeated(1000, "1", `"long"`), data: block(100), wantErr: avro.ErrMaxValuesWithoutInput},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schemaOf := func(fields string) string {
+				return arrayOf(`{"type":"record","name":"R","fields":[` + strings.Trim(fields, ",") + `]}`)
+			}
+			schema := resolve(t, schemaOf(test.fields+","+test.defaults), schemaOf(test.fields))
+
+			var got any
+			err := test.cfg.Freeze().Unmarshal(schema, test.data, &got)
+
+			require.ErrorIs(t, err, test.wantErr)
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestSchemaCompatibility_DefaultsCountWhatTheTargetBuilds(t *testing.T) {
+	defer ConfigTeardown()
+
+	type name string
+	tests := []struct {
+		name string
+		typ  string
+		def  string
+		newV func() any
+		want int
+	}{
+		{name: "number", typ: `"int"`, def: `1`, newV: newOf[row[int]], want: 0},
+		{name: "null into a pointer", typ: `["null","int"]`, def: `null`, newV: newOf[row[*int]], want: 0},
+		{name: "null into an interface", typ: `["null","int"]`, def: `null`, newV: newOf[row[any]], want: 1},
+		{name: "string", typ: `"string"`, def: `"abc"`, newV: newOf[row[string]], want: 0},
+		{name: "string into a named type", typ: `"string"`, def: `"abc"`, newV: newOf[row[name]], want: 0},
+		{name: "string into an interface", typ: `"string"`, def: `"abc"`, newV: newOf[row[any]], want: 1},
+		{name: "text unmarshaler", typ: `"string"`, def: `"abc"`, newV: newOf[row[textCopy]], want: 1},
+		{name: "bytes", typ: `"bytes"`, def: `"abc"`, newV: newOf[row[[]byte]], want: 4},
+		{name: "fixed", typ: `{"type":"fixed","name":"F","size":3}`, def: `"abc"`, newV: newOf[row[any]], want: 4},
+		{name: "array", typ: arrayOf(`"bytes"`), def: `["a","bc"]`, newV: newOf[row[[][]byte]], want: 6},
+		{name: "map", typ: mapOf(`"string"`), def: `{"a":"b"}`, newV: newOf[row[map[string]string]], want: 2},
+		{name: "map into an interface", typ: mapOf(`"string"`), def: `{"a":"b","c":"d"}`, newV: newOf[row[any]], want: 3},
+		{name: "field left out", typ: `"bytes"`, def: `"abc"`, newV: newOf[struct{}], want: 0},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := resolve(t, `{"type":"record","name":"R","fields":[{"name":"f","type":`+test.typ+`,"default":`+test.def+`}]}`, `{"type":"record","name":"R","fields":[]}`)
+			withLimit := func(limit int) error {
+				return avro.Config{MaxValuesWithoutInput: limit}.Freeze().Unmarshal(schema, nil, test.newV())
+			}
+
+			require.NoError(t, withLimit(1+test.want))
+			if test.want > 0 {
+				assert.ErrorIs(t, withLimit(test.want), avro.ErrMaxValuesWithoutInput)
+			}
+		})
+	}
+}
+
+func TestSchemaCompatibility_DefaultsCountTheirMemory(t *testing.T) {
+	defer ConfigTeardown()
+
+	tests := []struct {
+		name string
+		typ  string
+		def  string
+		v    any
+	}{
+		{name: "large record", typ: `{"type":"record","name":"L","fields":[{"name":"ok","type":"boolean","default":true}]}`, def: `{}`, v: new([]row[*largeRecord])},
+		{name: "copied text", typ: `"string"`, def: `"` + strings.Repeat("x", 10_000) + `"`, v: new([]row[textCopy])},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			schema := resolve(t,
+				arrayOf(`{"type":"record","name":"R","fields":[{"name":"id","type":"int"},{"name":"f","type":`+test.typ+`,"default":`+test.def+`}]}`),
+				arrayOf(`{"type":"record","name":"R","fields":[{"name":"id","type":"int"}]}`))
+
+			allocated := allocatedBytes(func() {
+				err := avro.Config{MaxValuesWithoutInput: 10_000}.Freeze().Unmarshal(schema, block(10_000, 0x00), test.v)
+				assert.ErrorIs(t, err, avro.ErrMaxValuesWithoutInput)
+			})
+
+			assert.Less(t, allocated, uint64(100<<20))
+		})
+	}
+}
+
+func TestSchemaCompatibility_DefaultStringsShareTheirBytes(t *testing.T) {
+	defer ConfigTeardown()
+
+	schema := resolve(t, arrayOf(`{"type":"record","name":"R","fields":[{"name":"f","type":"string","default":"abc"}]}`), arrayOf(`{"type":"record","name":"R","fields":[]}`))
+	var typed []row[string]
+	require.NoError(t, avro.Unmarshal(schema, block(2), &typed))
+	var generic []map[string]any
+	require.NoError(t, avro.Unmarshal(schema, block(2), &generic))
+
+	assert.Equal(t, "abc", typed[0].F)
+	assert.Same(t, unsafe.StringData(typed[0].F), unsafe.StringData(typed[1].F))
+	assert.Same(t, unsafe.StringData(typed[0].F), unsafe.StringData(generic[1]["f"].(string)))
+}
+
+func TestSchemaCompatibility_DefaultsLeavePooledReadersClean(t *testing.T) {
+	defer ConfigTeardown()
+
+	api := avro.Config{MaxSliceAllocSize: 10}.Freeze()
+	schema := resolve(t, `{"type":"record","name":"R","fields":[{"name":"b","type":{"type":"array","items":"int"},"default":[1,2,3]}]}`, `{"type":"record","name":"R","fields":[]}`)
+
+	for range 3 {
+		require.NoError(t, api.Unmarshal(schema, nil, new(any)))
+		require.NoError(t, api.Unmarshal(avro.MustParse(arrayOf(`"int"`)), block(8, 0x02), new([]int)))
+
+		var s string
+		data := []byte{0x02, 'a'}
+		require.NoError(t, api.Unmarshal(avro.MustParse(`"string"`), data, &s))
+		data[1] = 'b'
+		assert.Equal(t, "a", s)
+	}
+}
+
+// textCopy copies the text it is given.
+type textCopy string
+
+func (c *textCopy) UnmarshalText(b []byte) error {
+	*c = textCopy(b)
+	return nil
 }

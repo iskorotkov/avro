@@ -19,11 +19,16 @@ type UnionConverter interface {
 	ToAny() (any, error)
 }
 
+func isMapOfAny(typ reflect2.Type) bool {
+	mapType := typ.(reflect2.MapType)
+	_, isAny := mapType.Elem().(*reflect2.UnsafeEFaceType)
+	return isAny && mapType.Key().Kind() == reflect.String
+}
+
 func createDecoderOfUnion(d *decoderContext, schema *UnionSchema, typ reflect2.Type) ValDecoder {
 	switch typ.Kind() {
 	case reflect.Map:
-		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
-			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
+		if !isMapOfAny(typ) {
 			break
 		}
 		return decoderOfMapUnion(d, schema, typ)
@@ -50,17 +55,39 @@ func createDecoderOfUnion(d *decoderContext, schema *UnionSchema, typ reflect2.T
 			return dec
 		}
 	case reflect.Struct:
-		return createDecoderOfUnion(d, schema, reflect2.PtrTo(typ))
+		ptrType := reflect2.PtrTo(typ)
+		if !ptrType.Implements(reflect2.Type2(reflect.TypeFor[UnionConverter]())) {
+			break
+		}
+		return &unionConverterValueDecoder{typ: typ, decoder: decoderOfUnionConverterCodec(d, schema, ptrType)}
 	}
 
 	return &errorDecoder{err: fmt.Errorf("avro: %s is unsupported for Avro %s", typ.String(), schema.Type())}
 }
 
+type unionConverterValueDecoder struct {
+	typ     reflect2.Type
+	decoder ValDecoder
+}
+
+func (d *unionConverterValueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
+	var value unsafe.Pointer
+	d.decoder.Decode(unsafe.Pointer(&value), r)
+	if r.Error != nil {
+		return
+	}
+	if value == nil {
+		if value = r.newValue(d.typ); value == nil {
+			return
+		}
+	}
+	d.typ.UnsafeSet(ptr, value)
+}
+
 func createEncoderOfUnion(e *encoderContext, schema *UnionSchema, typ reflect2.Type) ValEncoder {
 	switch typ.Kind() {
 	case reflect.Map:
-		if typ.(reflect2.MapType).Key().Kind() != reflect.String ||
-			typ.(reflect2.MapType).Elem().Kind() != reflect.Interface {
+		if !isMapOfAny(typ) {
 			break
 		}
 		return encoderOfMapUnion(e, schema, typ)
@@ -117,13 +144,15 @@ func (d *mapUnionDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		return
 	}
 
-	// In a null case, just return
 	if resSchema.Type() == Null {
+		*(*unsafe.Pointer)(ptr) = nil
 		return
 	}
 
 	if d.mapType.UnsafeIsNil(ptr) {
 		d.mapType.UnsafeSet(ptr, d.mapType.UnsafeMakeMap(1))
+	} else {
+		clear(*(*map[string]any)(ptr))
 	}
 
 	key := schemaTypeName(resSchema)
@@ -137,14 +166,14 @@ func (d *mapUnionDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 func encoderOfMapUnion(e *encoderContext, union *UnionSchema, _ reflect2.Type) ValEncoder {
 	return &mapUnionEncoder{
-		cfg:    e.cfg,
-		schema: union,
+		schema:  union,
+		dynamic: e.dynamic,
 	}
 }
 
 type mapUnionEncoder struct {
-	cfg    *frozenConfig
-	schema *UnionSchema
+	schema  *UnionSchema
+	dynamic *dynamicEncoders
 }
 
 func (e *mapUnionEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
@@ -187,14 +216,12 @@ func (e *mapUnionEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 		return
 	}
 
-	elemType := reflect2.TypeOf(val)
-	elemPtr := reflect2.PtrOf(val)
-
-	encoder := encoderOfType(newEncoderContext(e.cfg), schema, elemType)
-	if elemType.LikePtr() {
-		encoder = &onePtrEncoder{encoder}
+	if val == nil {
+		w.Error = fmt.Errorf("avro: cannot encode nil as union type %s", name)
+		return
 	}
-	encoder.Encode(elemPtr, w)
+
+	e.dynamic.encode(w, schema, val)
 }
 
 func decoderOfNullableUnion(d *decoderContext, schema Schema, typ reflect2.Type) ValDecoder {
@@ -236,37 +263,30 @@ func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if schema.Type() == Null {
-		*(*unsafe.Pointer)(ptr) = nil
+		d.clear(ptr)
 		return
 	}
 
 	if r.cfg.typeConverters.HasAny() {
 		defer func() {
-			if !d.isPtr {
-				obj := d.typ.UnsafeIndirect(ptr)
-				obj, err := r.cfg.typeConverters.DecodeTypeConvert(obj, d.schema)
-				if errors.Is(err, errNoTypeConverter) {
-					return
-				}
-				if err != nil {
-					r.Error = err
-				}
-				if obj == nil {
-					*(*unsafe.Pointer)(ptr) = nil
-					return
-				}
-				d.typ.UnsafeSet(ptr, reflect2.PtrOf(obj))
+			if r.Error != nil {
 				return
 			}
-			obj := d.typ.UnsafeIndirect(*(*unsafe.Pointer)(ptr))
-			obj, err := r.cfg.typeConverters.DecodeTypeConvert(obj, d.schema)
+			value := ptr
+			if d.isPtr {
+				value = *(*unsafe.Pointer)(ptr)
+			}
+			obj, err := r.cfg.typeConverters.DecodeTypeConvert(valueAt(d.typ, value), d.schema)
 			if errors.Is(err, errNoTypeConverter) {
 				return
 			}
+			if err == nil {
+				err = d.setConverted(ptr, obj)
+			}
 			if err != nil {
+				d.clear(ptr)
 				r.Error = err
 			}
-			*(*unsafe.Pointer)(ptr) = reflect2.PtrOf(obj)
 		}()
 	}
 
@@ -287,7 +307,10 @@ func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	if *(*unsafe.Pointer)(ptr) == nil {
 		// Create new instance.
-		newPtr := d.typ.UnsafeNew()
+		newPtr := r.newValue(d.typ)
+		if newPtr == nil {
+			return
+		}
 		d.decoder.Decode(newPtr, r)
 		*(*unsafe.Pointer)(ptr) = newPtr
 		return
@@ -297,7 +320,63 @@ func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	d.decoder.Decode(*(*unsafe.Pointer)(ptr), r)
 }
 
-func encoderOfUnionConverterCodec(_ *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
+func (d *unionNullableDecoder) setConverted(ptr unsafe.Pointer, obj any) error {
+	typ := d.typ.Type1()
+	value := reflect.ValueOf(obj)
+	if !value.IsValid() {
+		d.clear(ptr)
+		return nil
+	}
+	if d.isPtr && value.Type() == reflect.PointerTo(typ) {
+		*(*unsafe.Pointer)(ptr) = value.UnsafePointer()
+		return nil
+	}
+
+	converted, ok := convertWithoutLoss(value, typ)
+	if !ok {
+		return fmt.Errorf("avro: type converter returned %T for %s", obj, typ)
+	}
+	if d.isPtr {
+		target := reflect.New(typ)
+		target.Elem().Set(converted)
+		*(*unsafe.Pointer)(ptr) = target.UnsafePointer()
+		return nil
+	}
+	reflect.NewAt(typ, ptr).Elem().Set(converted)
+	return nil
+}
+
+func convertWithoutLoss(value reflect.Value, typ reflect.Type) (reflect.Value, bool) {
+	from, to := value.Type(), typ
+	switch {
+	case from.AssignableTo(to):
+		return value, true
+	case !value.CanConvert(to):
+		return reflect.Value{}, false
+	}
+	converted := value.Convert(to)
+	switch {
+	case from.Kind() == to.Kind(), from.Kind() == reflect.String && to.Kind() == reflect.Slice, from.Kind() == reflect.Slice && to.Kind() == reflect.String:
+		return converted, true
+	case value.CanInt() && converted.CanInt():
+		return converted, value.Int() == converted.Int()
+	case value.CanUint() && converted.CanUint():
+		return converted, value.Uint() == converted.Uint()
+	default:
+		return reflect.Value{}, false
+	}
+}
+
+// clear sets all of the pointer or slice at ptr, since the length of a slice outlives its data otherwise.
+func (d *unionNullableDecoder) clear(ptr unsafe.Pointer) {
+	if d.isPtr {
+		*(*unsafe.Pointer)(ptr) = nil
+		return
+	}
+	*(*[]byte)(ptr) = nil
+}
+
+func encoderOfUnionConverterCodec(e *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
 	union := schema.(*UnionSchema)
 	var nullIdx int32
 	var nullable bool
@@ -308,6 +387,7 @@ func encoderOfUnionConverterCodec(_ *encoderContext, schema Schema, typ reflect2
 	}
 
 	return &unionConverterToAnyCodec{
+		dynamic:  e.dynamic,
 		schema:   union,
 		typ:      typ,
 		nullable: nullable,
@@ -316,6 +396,7 @@ func encoderOfUnionConverterCodec(_ *encoderContext, schema Schema, typ reflect2
 }
 
 type unionConverterToAnyCodec struct {
+	dynamic  *dynamicEncoders
 	schema   *UnionSchema
 	typ      reflect2.Type
 	nullable bool
@@ -348,7 +429,7 @@ func (e *unionConverterToAnyCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 	}
 
 	elemType := typeOfUnsafePtr.Elem()
-	w.WriteVal(e.schema, elemType.Indirect(val))
+	e.dynamic.encode(w, e.schema, elemType.Indirect(val))
 }
 
 func encoderOfNullableUnion(e *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
@@ -402,46 +483,47 @@ func (e *unionNullableEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 func decoderOfResolvedUnion(d *decoderContext, schema Schema, _ reflect2.Type) (ValDecoder, error) {
 	union := schema.(*UnionSchema)
 
-	types := make([]reflect2.Type, len(union.Types()))
-	decoders := make([]ValDecoder, len(union.Types()))
+	branches := make([]unionBranch, len(union.Types()))
 	for i, schema := range union.Types() {
-		name := unionResolutionName(schema)
-
-		typ, err := d.cfg.resolver.Type(name)
-		if err != nil {
-			if d.cfg.config.UnionResolutionError {
-				return nil, err
-			}
-
-			if d.cfg.config.PartialUnionTypeResolution {
-				decoders[i] = nil
-				types[i] = nil
-				continue
-			}
-
-			decoders = []ValDecoder{}
-			types = []reflect2.Type{}
+		typ, err := d.cfg.resolver.Type(unionResolutionName(schema))
+		if err == nil {
+			branches[i].typ = typ
+			continue
+		}
+		if d.cfg.config.UnionResolutionError {
+			return nil, err
+		}
+		if !d.cfg.config.PartialUnionTypeResolution {
+			clear(branches)
 			break
 		}
-
-		decoder := decoderOfType(d, schema, typ)
-		decoders[i] = decoder
-		types[i] = typ
+	}
+	// Each branch is built once, after all types are known, since a second build at each level of nesting doubles the cost.
+	for i, schema := range union.Types() {
+		branch := &branches[i]
+		if branch.typ == nil && schema.Type() != Null {
+			branch.generic = true
+			branch.typ, branch.err = genericReceiver(schema)
+		}
+		if branch.typ != nil {
+			branch.decoder = decoderOfType(d, schema, branch.typ)
+		}
 	}
 
-	return &unionResolvedDecoder{
-		cfg:      d.cfg,
-		schema:   union,
-		types:    types,
-		decoders: decoders,
-	}, nil
+	return &unionResolvedDecoder{schema: union, branches: branches}, nil
 }
 
 type unionResolvedDecoder struct {
-	cfg      *frozenConfig
 	schema   *UnionSchema
-	types    []reflect2.Type
-	decoders []ValDecoder
+	branches []unionBranch
+}
+
+type unionBranch struct {
+	typ     reflect2.Type
+	decoder ValDecoder
+	// generic marks a branch without a registered type, whose value is held in a map by the name of its schema.
+	generic bool
+	err     error
 }
 
 func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
@@ -458,6 +540,9 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	defer func() {
+		if r.Error != nil {
+			return
+		}
 		obj, err := r.cfg.typeConverters.DecodeTypeConvert(*pObj, d.schema)
 		if err != nil && !errors.Is(err, errNoTypeConverter) {
 			r.Error = err
@@ -465,27 +550,17 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		*pObj = obj
 	}()
 
-	if i >= len(d.decoders) || d.decoders[i] == nil {
-		if d.cfg.config.UnionResolutionError {
-			r.ReportError("decode union type", "unknown union type")
-			return
-		}
-
-		// We cannot resolve this, set it to the map type
-		name := schemaTypeName(schema)
-		obj := map[string]any{}
-		vTyp, err := genericReceiver(schema)
-		if err != nil {
-			r.ReportError("Union", err.Error())
-			return
-		}
-		obj[name] = genericDecode(vTyp, decoderOfType(newDecoderContext(d.cfg), schema, vTyp), r)
-
-		*pObj = obj
+	branch := d.branches[i]
+	if branch.err != nil {
+		r.ReportError("Union", branch.err.Error())
+		return
+	}
+	if branch.generic {
+		*pObj = map[string]any{schemaTypeName(schema): genericDecode(branch.typ, branch.decoder, r)}
 		return
 	}
 
-	typ := d.types[i]
+	typ := branch.typ
 	var newPtr unsafe.Pointer
 	switch typ.Kind() {
 	case reflect.Map:
@@ -496,17 +571,24 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		mapType := typ.(*reflect2.UnsafeSliceType)
 		newPtr = mapType.UnsafeMakeSlice(0, 0)
 
-	case reflect.Pointer:
-		elemType := typ.(*reflect2.UnsafePtrType).Elem()
-		newPtr = elemType.UnsafeNew()
-
 	default:
-		newPtr = typ.UnsafeNew()
+		newPtr = r.newValue(typ)
+		if newPtr == nil {
+			return
+		}
 	}
 
-	d.decoders[i].Decode(newPtr, r)
+	branch.decoder.Decode(newPtr, r)
 
-	*pObj = typ.UnsafeIndirect(newPtr)
+	*pObj = valueAt(typ, newPtr)
+}
+
+// valueAt returns the value of typ at ptr. reflect2 misses some structs and arrays that Go keeps in an interface as a pointer.
+func valueAt(typ reflect2.Type, ptr unsafe.Pointer) any {
+	if kind := typ.Kind(); (kind == reflect.Struct || kind == reflect.Array) && typ.Type1().Size() == unsafe.Sizeof(ptr) {
+		return reflect.NewAt(typ.Type1(), ptr).Elem().Interface()
+	}
+	return typ.UnsafeIndirect(ptr)
 }
 
 func decoderOfUnionConverterCodec(d *decoderContext, schema *UnionSchema, typ reflect2.Type) ValDecoder {
@@ -534,9 +616,13 @@ func (d *unionConverterFromAnyCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	obj := new(any)
 	newPtr := reflect2.PtrOf(obj)
 	d.decoder.Decode(newPtr, r)
+	if r.Error != nil {
+		return
+	}
 
 	if *obj == nil {
 		if d.nullable {
+			*(*unsafe.Pointer)(ptr) = nil
 			return
 		}
 
@@ -546,7 +632,10 @@ func (d *unionConverterFromAnyCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 
 	if d.typ.Kind() == reflect.Pointer {
 		ptrType := d.typ.(*reflect2.UnsafePtrType).Elem()
-		elemPtr := ptrType.UnsafeNew()
+		elemPtr := r.newValue(ptrType)
+		if elemPtr == nil {
+			return
+		}
 		*(*unsafe.Pointer)(ptr) = elemPtr
 	}
 	target := d.typ.UnsafeIndirect(ptr)
@@ -624,8 +713,8 @@ func (e *unionResolverEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 func getUnionSchema(schema *UnionSchema, r *Reader) (int, Schema) {
 	types := schema.Types()
 
-	idx := int(r.ReadInt())
-	if idx < 0 || idx > len(types)-1 {
+	idx, ok := r.readUnionIndex(schema)
+	if !ok {
 		r.ReportError("decode union type", "unknown union type")
 		return 0, nil
 	}
