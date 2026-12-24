@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -180,20 +178,14 @@ func (r *Reader) readNext(schema Schema) any {
 		return obj
 	case Fixed:
 		size := schema.(*FixedSchema).Size()
-		obj := r.readFixed(size)
+		if ls == nil || ls.Type() != Decimal {
+			return r.readGenericFixed(size)
+		}
+		b := r.readFixed(size)
 		if r.Error != nil {
 			return nil
 		}
-		if ls != nil && ls.Type() == Decimal {
-			dec := ls.(*DecimalLogicalSchema)
-			return ratFromBytes(obj, powerOfTen(dec.Scale()))
-		}
-		array, err := byteSliceToArray(obj, size)
-		if err != nil {
-			r.reportErr("read fixed", err)
-			return nil
-		}
-		return array
+		return ratFromBytes(b, powerOfTen(ls.(*DecimalLogicalSchema).Scale()))
 	default:
 		r.ReportError("Read", fmt.Sprintf("unexpected schema type: %v", schema.Type()))
 		return nil
@@ -255,45 +247,27 @@ func endBlocks(r *Reader, started bool) {
 
 var byteType = reflect.TypeFor[byte]()
 
-const (
-	// smallByteArray is the longest byte array whose type does not count toward maxByteArrayTypes.
-	smallByteArray = 1024
+// maxGenericByteArray is the longest fixed value decoded without a Go target as a byte array. Go never frees a type, and
+// an array has one for each size, so longer values are byte slices.
+const maxGenericByteArray = 64 << 10
 
-	// maxByteArrayTypes is how many types of longer byte arrays the process makes, since Go never frees a type.
-	maxByteArrayTypes = 4096
-)
-
-var (
-	byteArrayTypes     sync.Map // map[int]reflect.Type
-	byteArrayTypeCount atomic.Int64
-)
-
-func byteArrayType(size int) (reflect.Type, error) {
-	if size <= smallByteArray {
-		return reflect.ArrayOf(size, byteType), nil
-	}
-	if typ, ok := byteArrayTypes.Load(size); ok {
-		return typ.(reflect.Type), nil
-	}
-	if byteArrayTypeCount.Add(1) > maxByteArrayTypes {
-		byteArrayTypeCount.Add(-1)
-		return nil, fmt.Errorf("avro: more than %d different sizes of fixed", maxByteArrayTypes)
-	}
-	typ := reflect.ArrayOf(size, byteType)
-	if _, known := byteArrayTypes.LoadOrStore(size, typ); known {
-		byteArrayTypeCount.Add(-1)
-	}
-	return typ, nil
+func newByteArray(size int) reflect.Value {
+	return reflect.New(reflect.ArrayOf(size, byteType)).Elem()
 }
 
-func byteSliceToArray(b []byte, size int) (any, error) {
-	typ, err := byteArrayType(size)
-	if err != nil {
-		return nil, err
+func (r *Reader) readGenericFixed(size int) any {
+	var value any
+	if size > maxGenericByteArray {
+		value = r.readFixed(size)
+	} else if r.allowFixed(size) && r.Error == nil {
+		array := newByteArray(size)
+		r.Read(array.Bytes())
+		value = array.Interface()
 	}
-	array := reflect.New(typ).Elem()
-	reflect.Copy(array, reflect.ValueOf(b))
-	return array.Interface(), nil
+	if r.Error != nil {
+		return nil
+	}
+	return value
 }
 
 func (r *Reader) readRecord(rec *RecordSchema) map[string]any {

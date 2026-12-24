@@ -19,6 +19,11 @@ func createDecoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValDecoder {
 			break
 		}
 		return &fixedCodec{arrayType: typ.(*reflect2.UnsafeArrayType)}
+	case reflect.Slice:
+		if typ.(reflect2.SliceType).Elem().Kind() != reflect.Uint8 {
+			break
+		}
+		return &fixedBytesCodec{size: fixed.Size()}
 	case reflect.Uint64:
 		if fixed.Size() != 8 {
 			break
@@ -62,6 +67,11 @@ func createEncoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValEncoder {
 			break
 		}
 		return &fixedCodec{arrayType: typ.(*reflect2.UnsafeArrayType)}
+	case reflect.Slice:
+		if typ.(reflect2.SliceType).Elem().Kind() != reflect.Uint8 {
+			break
+		}
+		return &fixedBytesCodec{size: fixed.Size()}
 	case reflect.Uint64:
 		if fixed.Size() != 8 {
 			break
@@ -126,6 +136,27 @@ func (c *fixedCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 		bytePtr := c.arrayType.UnsafeGetIndex(ptr, i)
 		w.writeByte(*(*byte)(bytePtr))
 	}
+}
+
+type fixedBytesCodec struct {
+	size int
+}
+
+func (c *fixedBytesCodec) Decode(ptr unsafe.Pointer, r *Reader) {
+	b := r.readFixed(c.size)
+	if r.Error != nil {
+		return
+	}
+	*(*[]byte)(ptr) = b
+}
+
+func (c *fixedBytesCodec) Encode(ptr unsafe.Pointer, w *Writer) {
+	b := *(*[]byte)(ptr)
+	if len(b) != c.size {
+		w.Error = fmt.Errorf("avro: cannot encode %d bytes as Avro fixed, size=%d", len(b), c.size)
+		return
+	}
+	_, _ = w.Write(b)
 }
 
 type fixedDecimalCodec struct {

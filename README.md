@@ -31,6 +31,8 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 - **Bug fix:** fixed enum type duplication in Go code generation (`avrogen`)
 - **Security:** decoding rejects hostile payloads: nesting of recursive records is limited by the new `Config.MaxDepth` (default 10000, negative disables it, also applied when encoding, which rejects cyclic values), array and map counts are checked against the remaining input, or allocated in bounded chunks when its length is unknown, values built without reading input (nulls, empty records, field defaults) are limited by the new `Config.MaxValuesWithoutInput`, fixed values are checked against the remaining input before they are allocated, decoding stops at the first error, and skipped fields and `Reader.ReadNext` obey the same limits
 - **Breaking:** a value that builds more than 1,048,576 values that take no bytes, such as nulls, empty records and field defaults, beyond four for each byte it reads now fails with `ErrMaxValuesWithoutInput` unless `Config.MaxValuesWithoutInput` is raised; `Reader.ReadNext` now keeps to `Config.MaxSliceAllocSize` and `Config.MaxMapAllocSize`, which it ignored; a field default is no longer left empty when it is longer than they allow
+- **Breaking:** a fixed value over 64 KiB (65,536 bytes) decoded into `any` or read with `Reader.ReadNext` is a `[]byte` instead of a `[n]byte`
+- **Feature:** fixed values can be decoded into and encoded from `[]byte`; encoding fails when the length differs from the size of the fixed type
 - **Feature:** `Config.MaxTotalItems` limits how many array items and map entries one decoded value holds together, over all of its arrays and maps
 - **Bug fix:** `Unmarshal`, `Decoder.Decode` and `Reader.ReadNext` return an error wrapping `io.ErrUnexpectedEOF` when the input ends inside a value instead of silently returning a partially filled value; `Decoder.Decode` still returns `io.EOF` at a clean value boundary; `Reader.ReadBytes` and `Reader.ReadString` return `nil`/`""` when they fail, and `soe` `DecodeUnverified` fails with `io.ErrUnexpectedEOF` when the payload after the header is empty or truncated
 - **Bug fix:** a union branch index outside the `int` range fails with `unknown union type` on every decode path instead of being truncated to a valid branch; before, only `Reader.ReadNext` rejected it
@@ -140,6 +142,7 @@ More examples in the [godoc](https://pkg.go.dev/github.com/iskorotkov/avro/v2).
 | `array`                       | `[]T`                                                      | `[]any`                  |
 | `enum`                        | `string`                                                   | `string`                 |
 | `fixed`                       | `[n]byte`                                                  | `[n]byte`                |
+| `fixed`                       | `[]byte`                                                   | `[]byte`                 |
 | `map`                         | `map[string]T{}`                                           | `map[string]any`         |
 | `record`                      | `struct`                                                   | `map[string]any`         |
 | `union`                       | *see below*                                                | *see below*              |
@@ -165,6 +168,8 @@ the data.
 when converting between the Avro type and Go type. For example, storing a *negative* number in Avro of `int = -100`
 would be interpreted as `uint16 = 65,436` in Go. Another example would be storing numbers in Avro `int = 256` that
 are larger than the Go type `uint8 = 0`.
+
+Decoded into `any`, a `fixed` is a `[n]byte` up to 64 KiB and a `[]byte` above that.
 
 #### Unions
 

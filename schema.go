@@ -1719,8 +1719,12 @@ func (d *defaultValidator) validate(schema Schema, def any) (any, bool) {
 						}
 						d.values += size / bytesPerDefaultValue
 					}
-					array, err := byteSliceToArray(b, size)
-					return array, err == nil
+					if size > maxGenericByteArray {
+						return b, true
+					}
+					array := newByteArray(size)
+					copy(array.Bytes(), b)
+					return array.Interface(), true
 				}
 				return b, true
 			}

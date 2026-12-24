@@ -326,11 +326,10 @@ func (r *Reader) ReadLong() int64 {
 
 // readFixed reads size bytes, allocating no more than the input backs.
 func (r *Reader) readFixed(size int) []byte {
-	if rem := r.remainingInput(); rem >= 0 {
-		if size > rem {
-			r.reportTruncated("read fixed", "fixed size exceeds remaining input")
-			return nil
-		}
+	if !r.allowFixed(size) {
+		return nil
+	}
+	if r.remainingInput() >= 0 {
 		b := make([]byte, size)
 		r.Read(b)
 		return b
@@ -342,6 +341,15 @@ func (r *Reader) readFixed(size int) []byte {
 		r.Read(b[len(b)-n:])
 	}
 	return b
+}
+
+// allowFixed checks the size of a fixed value against the remaining input.
+func (r *Reader) allowFixed(size int) bool {
+	if rem := r.remainingInput(); rem >= 0 && size > rem {
+		r.reportTruncated("read fixed", "fixed size exceeds remaining input")
+		return false
+	}
+	return true
 }
 
 // readUnionIndex reads and checks the branch index of u, and charges the values without input of that branch.
