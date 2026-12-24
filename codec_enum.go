@@ -78,26 +78,12 @@ func (c *enumTextMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 		return
 	}
 
-	var obj any
+	var unmarshaler encoding.TextUnmarshaler
 	if c.ptr {
-		obj = c.typ.PackEFace(ptr)
-	} else {
-		obj = valueAt(c.typ, ptr)
+		unmarshaler = c.typ.PackEFace(ptr).(encoding.TextUnmarshaler)
+	} else if unmarshaler = r.textUnmarshalerAt(c.typ, ptr); unmarshaler == nil {
+		return
 	}
-	if reflect2.IsNil(obj) {
-		ptrType, ok := c.typ.(*reflect2.UnsafePtrType)
-		if !ok {
-			r.ReportError("decode text", "cannot decode into nil "+c.typ.String())
-			return
-		}
-		newPtr := r.newValue(ptrType.Elem())
-		if newPtr == nil {
-			return
-		}
-		*(*unsafe.Pointer)(ptr) = newPtr
-		obj = valueAt(c.typ, ptr)
-	}
-	unmarshaler := obj.(encoding.TextUnmarshaler)
 	r.unmarshalText("decode enum text unmarshaler", unmarshaler, []byte(symbol))
 }
 

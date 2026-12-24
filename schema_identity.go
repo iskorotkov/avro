@@ -5,9 +5,8 @@ import (
 	"fmt"
 )
 
-// identityBeyondFingerprint returns what sets codecs of schemas with one fingerprint apart: the fingerprints of named
-// schemas the schema references but does not define, and what a fingerprint leaves out of its fields, enums and numbers:
-// their aliases, defaults and what schema resolution made of them.
+// identityBeyondFingerprint returns what sets codecs of schemas with one fingerprint apart: references to schemas defined
+// elsewhere, defaults, aliases and what schema resolution changed.
 func identityBeyondFingerprint(schema Schema) []byte {
 	return appendIdentity(nil, schema, map[NamedSchema]struct{}{})
 }
@@ -45,8 +44,6 @@ func appendIdentity(identity []byte, schema Schema, seen map[NamedSchema]struct{
 	return identity
 }
 
-// identityOfFields returns the hash of what a fingerprint leaves out of the fields of s, apart from their types, or nil
-// when it leaves out nothing.
 func identityOfFields(s *RecordSchema) []byte {
 	var identity []byte
 	for _, field := range s.Fields() {

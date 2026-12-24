@@ -78,14 +78,14 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		for end := size + l; size < end; {
 			next := d.grow(ptr, r, size, end)
 			if r.Error != nil {
-				r.addErrorContext("reading " + d.typ.String())
+				r.Error = addContext(r.Error, "reading "+d.typ.String())
 				return
 			}
 			for ; size < next; size++ {
 				r.limits.owed -= owed
 				d.decoder.Decode(sliceType.UnsafeGetIndex(ptr, size), r)
 				if r.Error != nil {
-					r.addErrorContext("reading " + d.typ.String())
+					r.Error = addContext(r.Error, "reading "+d.typ.String())
 					return
 				}
 			}
@@ -97,11 +97,10 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.addErrorContext(d.typ.String())
+		r.Error = addContext(r.Error, d.typ.String())
 	}
 }
 
-// grow makes the slice at ptr longer than its size decoded items, up to end, and returns its new length.
 func (d *arrayDecoder) grow(ptr unsafe.Pointer, r *Reader, size, end int) int {
 	next := size + r.allocItems(end-size, preallocItems(uintptr(d.elemSize)), d.item.minWireSize > 0)
 	spare := d.typ.UnsafeCap(ptr)
@@ -110,8 +109,8 @@ func (d *arrayDecoder) grow(ptr unsafe.Pointer, r *Reader, size, end int) int {
 		return next
 	}
 
-	// Large items are charged as they are allocated, no more of them at once than the limits have left, unless that
-	// is so few that the slice would be copied over and over.
+	// Large items are charged as they are allocated, no more at once than the limits have left, unless that is so few that
+	// the slice would be copied over and over.
 	grown := min(max(next, spare+spare/4), spare+r.valuesLeft()/(d.elemSize/bytesPerMemoryValue))
 	grown = max(grown, spare+spare/8+1)
 	if !r.chargeMemory(saturatingMul(grown-spare, d.elemSize)) {
@@ -122,10 +121,9 @@ func (d *arrayDecoder) grow(ptr unsafe.Pointer, r *Reader, size, end int) int {
 	return next
 }
 
-// growSlice makes the slice at ptr n items long, with room to spare when it has to move them.
 func growSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n int) {
 	spare := typ.UnsafeCap(ptr)
-	size := spare * int(typ.Elem().Type1().Size())
+	size := spare * int(typ.Type1().Elem().Size())
 	if n <= spare || size <= bytesPerCopy {
 		typ.UnsafeGrow(ptr, n)
 		return
@@ -138,18 +136,15 @@ func growSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n int) {
 }
 
 const (
-	// maxDoubledSliceBytes is up to how many bytes a slice doubles as it grows.
 	maxDoubledSliceBytes = 16 << 20
-	// bytesPerCopy is how many bytes of a slice are copied at once. The garbage collector cannot interrupt a copy, and
-	// waits busily for it to end.
+	// bytesPerCopy bounds one copy, since the garbage collector cannot interrupt it and waits busily for its end.
 	bytesPerCopy = 64 << 10
 )
 
-// reallocSlice moves the slice at ptr to a new one of n items and the given capacity.
 func reallocSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n, capacity int) {
 	slice := reflect.NewAt(typ.Type1(), ptr).Elem()
 	items := reflect.MakeSlice(typ.Type1(), n, capacity)
-	step := max(1, bytesPerCopy/max(1, int(typ.Elem().Type1().Size())))
+	step := max(1, bytesPerCopy/max(1, int(typ.Type1().Elem().Size())))
 	for from := 0; from < slice.Len(); from += step {
 		to := min(from+step, slice.Len())
 		reflect.Copy(items.Slice(from, to), slice.Slice(from, to))
@@ -157,7 +152,6 @@ func reallocSlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer, n, capacity
 	slice.Set(items)
 }
 
-// emptySlice makes the slice at ptr empty but not nil, keeping the capacity it has.
 func emptySlice(typ *reflect2.UnsafeSliceType, ptr unsafe.Pointer) {
 	if typ.UnsafeIsNil(ptr) {
 		typ.UnsafeSet(ptr, typ.UnsafeMakeSlice(0, 0))
@@ -195,7 +189,7 @@ func (e *arrayEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 				elemPtr := e.typ.UnsafeGetIndex(ptr, j)
 				e.encoder.Encode(elemPtr, w)
 				if w.Error != nil && !errors.Is(w.Error, io.EOF) {
-					w.Error = fmt.Errorf("%s: %w", e.typ.String(), w.Error)
+					w.Error = addContext(w.Error, e.typ.String())
 					return count
 				}
 				count++
@@ -208,6 +202,6 @@ func (e *arrayEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	w.WriteBlockHeader(0, 0)
 
 	if w.Error != nil && !errors.Is(w.Error, io.EOF) {
-		w.Error = fmt.Errorf("%v: %w", e.typ, w.Error)
+		w.Error = addContext(w.Error, e.typ.String())
 	}
 }

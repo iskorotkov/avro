@@ -7,12 +7,11 @@ import (
 	"math/bits"
 )
 
-// minWireSize returns a lower bound on the number of bytes any value of schema occupies on the wire.
 func minWireSize(schema Schema) int {
 	return wireSize(schema, func(rec *RecordSchema) int { return factsOf(rec).minSize })
 }
 
-// wireSize returns a lower bound on the wire size of schema, taking the bound of each record from sizeOf.
+// wireSize returns a lower bound on the bytes a value of schema takes, with that of each record from sizeOf.
 func wireSize(schema Schema, sizeOf func(*RecordSchema) int) int {
 	switch s := schema.(type) {
 	case *PrimitiveSchema:
@@ -36,7 +35,6 @@ func wireSize(schema Schema, sizeOf func(*RecordSchema) int) int {
 	}
 }
 
-// wireSizeOfFields returns a lower bound on the wire size of rec from its fields, taking the bound of each record from sizeOf.
 func wireSizeOfFields(rec *RecordSchema, sizeOf func(*RecordSchema) int) int {
 	total := 0
 	for field := range wireFields(rec) {
@@ -45,7 +43,7 @@ func wireSizeOfFields(rec *RecordSchema, sizeOf func(*RecordSchema) int) int {
 	return total
 }
 
-// wireFields yields the fields of rec that are on the wire, leaving out those that schema resolution sets from defaults.
+// wireFields yields the fields of rec that its writer encoded.
 func wireFields(rec *RecordSchema) iter.Seq[*Field] {
 	return func(yield func(*Field) bool) {
 		for _, f := range rec.Fields() {
@@ -56,15 +54,12 @@ func wireFields(rec *RecordSchema) iter.Seq[*Field] {
 	}
 }
 
-// valuesWithoutInputOf returns how many values a value of schema builds without reading input.
 func valuesWithoutInputOf(schema Schema) int {
 	return valuesWithoutInput(schema, func(rec *RecordSchema) int { return factsOf(rec).valuesWithoutInput })
 }
 
-// valuesWithoutInput returns how many values a value of schema builds without reading input, taking the count of
-// each record from valuesOf. Values that take no bytes of their own count: null, a fixed of size zero and a record,
-// whose bytes are those of its fields. Unions, arrays and maps take bytes of their own, and what they hold is counted
-// when it is decoded.
+// valuesWithoutInput returns how many values that take no bytes of their own a value of schema builds, with those of each
+// record from valuesOf. What unions, arrays and maps hold is counted when it is decoded.
 func valuesWithoutInput(schema Schema, valuesOf func(*RecordSchema) int) int {
 	switch s := schema.(type) {
 	case *PrimitiveSchema:
@@ -88,7 +83,6 @@ func valuesWithoutInput(schema Schema, valuesOf func(*RecordSchema) int) int {
 	}
 }
 
-// saturatingAdd returns the sum of two sizes or counts, or the largest int when that overflows.
 func saturatingAdd(a, b int) int {
 	if b > math.MaxInt-a {
 		return math.MaxInt
@@ -96,7 +90,6 @@ func saturatingAdd(a, b int) int {
 	return a + b
 }
 
-// saturatingMul returns the product of two sizes or counts, or the largest int when that overflows.
 func saturatingMul(a, b int) int {
 	hi, lo := bits.Mul64(uint64(a), uint64(b))
 	if hi != 0 || lo > math.MaxInt {

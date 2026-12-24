@@ -2,9 +2,7 @@ package avro
 
 import "sync/atomic"
 
-// lazy holds a value computed from a schema on first use, the way cacheFingerprinter keeps fingerprints.
-// Concurrent first uses of get may compute it more than once and keep any one result,
-// so every computation must give a value that is correct to keep.
+// lazy holds a value computed from a schema on first use. Concurrent first uses may compute it more than once.
 type lazy[T any] struct {
 	v atomic.Pointer[T]
 }
@@ -30,23 +28,18 @@ func (l *lazy[T]) store(v T) {
 	l.v.Store(&v)
 }
 
-// itemShape describes a value an array or map holds, so its block count can be checked before the items
-// are decoded and each item charged as it starts.
+// itemShape describes an item of an array or an entry of a map: the least input it takes, the values it builds that take no
+// input, and the memory its Go value takes, zero when that is not known.
 type itemShape struct {
-	// minWireSize is a lower bound on the input bytes one item takes, without the key of a map entry.
-	minWireSize int
-	// valuesWithoutInput is the number of values one item builds that take no bytes, such as nulls and empty records.
+	minWireSize        int
 	valuesWithoutInput int
-	// memory is how many bytes of memory the Go value that holds one item takes, zero when that does not depend on it.
-	memory int
+	memory             int
 }
 
-// shapeOf returns the shape of a value of schema.
 func shapeOf(schema Schema) itemShape {
 	return itemShape{minWireSize: minWireSize(schema), valuesWithoutInput: valuesWithoutInputOf(schema)}
 }
 
-// item returns the shape of one item of s.
 func (s *ArraySchema) item() itemShape {
 	return s.itemShape.get(func() itemShape {
 		shape := shapeOf(s.items)
@@ -57,12 +50,15 @@ func (s *ArraySchema) item() itemShape {
 	})
 }
 
-// value returns the shape of one value of s.
-func (s *MapSchema) value() itemShape {
-	return s.valueShape.get(func() itemShape { return shapeOf(s.values) })
+// entry returns the shape of one entry of s, whose key takes at least a byte.
+func (s *MapSchema) entry() itemShape {
+	return s.entryShape.get(func() itemShape {
+		shape := shapeOf(s.values)
+		shape.minWireSize = saturatingAdd(1, shape.minWireSize)
+		return shape
+	})
 }
 
-// branchValuesWithoutInput returns, for each branch of s, the number of values it builds that take no bytes.
 func (s *UnionSchema) branchValuesWithoutInput() []int {
 	return s.branchValues.get(func() []int {
 		values := make([]int, len(s.types))

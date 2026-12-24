@@ -4,6 +4,7 @@ import (
 	"encoding"
 	"errors"
 	"math/big"
+	"reflect"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -49,25 +50,29 @@ type textMarshalerCodec struct {
 }
 
 func (c textMarshalerCodec) Decode(ptr unsafe.Pointer, r *Reader) {
-	obj := valueAt(c.typ, ptr)
-	if reflect2.IsNil(obj) {
-		ptrType, ok := c.typ.(*reflect2.UnsafePtrType)
-		if !ok {
-			r.ReportError("decode text", "cannot decode into nil "+c.typ.String())
-			return
-		}
-		newPtr := r.newValue(ptrType.Elem())
-		if newPtr == nil {
-			return
-		}
-		*(*unsafe.Pointer)(ptr) = newPtr
-		obj = valueAt(c.typ, ptr)
+	if unmarshaler := r.textUnmarshalerAt(c.typ, ptr); unmarshaler != nil {
+		r.unmarshalText("textMarshalerCodec", unmarshaler, r.ReadBytes())
 	}
-	unmarshaler := obj.(encoding.TextUnmarshaler)
-	r.unmarshalText("textMarshalerCodec", unmarshaler, r.ReadBytes())
 }
 
-// unmarshalText gives text to an unmarshaler and reports whether it accepted it.
+// textUnmarshalerAt returns the unmarshaler at ptr, creating what a nil pointer points to, or nil with an error set.
+func (r *Reader) textUnmarshalerAt(typ reflect2.Type, ptr unsafe.Pointer) encoding.TextUnmarshaler {
+	obj := valueAt(typ, ptr)
+	if reflect2.IsNil(obj) {
+		if typ.Kind() != reflect.Pointer {
+			r.ReportError("decode text", "cannot decode into nil "+typ.String())
+			return nil
+		}
+		elem := typ.Type1().Elem()
+		if !r.chargeMemory(int(elem.Size())) {
+			return nil
+		}
+		*(*unsafe.Pointer)(ptr) = reflect.New(elem).UnsafePointer()
+		obj = valueAt(typ, ptr)
+	}
+	return obj.(encoding.TextUnmarshaler)
+}
+
 func (r *Reader) unmarshalText(op string, unmarshaler encoding.TextUnmarshaler, text []byte) bool {
 	if r.Error != nil || !r.chargeMemory(len(text)) {
 		return false
@@ -85,14 +90,13 @@ func (r *Reader) unmarshalText(op string, unmarshaler encoding.TextUnmarshaler, 
 }
 
 const (
-	// maxRatExponent is the largest exponent of a text that decodes into a big.Rat, which holds all digits it stands for.
+	// maxRatExponent and maxRatLength bound a text that decodes into a big.Rat, which holds all digits the text stands for
+	// and takes time that grows with the square of its length.
 	maxRatExponent = 1000
 
-	// maxRatLength is the longest such text, since reading one takes time that grows with the square of its length.
 	maxRatLength = 10_000
 )
 
-// isCostlyRat reports whether the number in text is longer or has a larger exponent than a big.Rat may be read from.
 func isCostlyRat(text string) bool {
 	if len(text) > maxRatLength {
 		return true

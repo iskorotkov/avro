@@ -28,9 +28,7 @@ func (r *Reader) ReadNext(schema Schema) any {
 	return v
 }
 
-// atCleanEnd reports whether no input is left before the next element, leaving io.EOF set, as Decoder.Decode does.
-// Elements that take no bytes are no exception, so reading them in a loop still ends.
-// A bare io.EOF from an earlier call means the input already ended cleanly.
+// atCleanEnd reports whether no input is left before the next element, leaving io.EOF set.
 func (r *Reader) atCleanEnd() bool {
 	//nolint:errorlint // Only a bare EOF marks a clean end.
 	if r.Error == io.EOF {
@@ -148,15 +146,15 @@ func (r *Reader) readNext(schema Schema) any {
 	case Map:
 		m := schema.(*MapSchema)
 		obj := map[string]any{}
-		value := m.value()
+		entry := m.entry()
 		size := 0
 		allow := func(n int) bool {
-			allowed := r.allowMapBlock(n, size, value)
+			allowed := r.allowMapBlock(n, size, entry)
 			size += n
 			return allowed
 		}
 		r.readMapCB(allow, func(r *Reader, field string) bool {
-			if !r.startBlockItem("decode map", value) {
+			if !r.startBlockItem("decode map", entry) {
 				return false
 			}
 			obj[field] = r.readNext(m.Values())
@@ -205,7 +203,6 @@ func (r *Reader) readNext(schema Schema) any {
 // ReadArrayCB reads an array with a callback per item.
 // Each value the callback reads with ReadVal or ReadNext gets its own limits.
 func (r *Reader) ReadArrayCB(fn func(*Reader) bool) {
-	// Callbacks stream items without allocating, so only ReadNext charges the element budget.
 	r.readArrayCB(func(int) bool { return true }, fn)
 }
 
@@ -219,7 +216,6 @@ func (r *Reader) readArrayCB(allow func(n int) bool, fn func(*Reader) bool) {
 		for range l {
 			fn(r)
 			if r.Error != nil {
-				// The block promised more items, so the end of input here cuts the array short.
 				r.Error = valueError(r.Error)
 				return
 			}
@@ -230,7 +226,6 @@ func (r *Reader) readArrayCB(allow func(n int) bool, fn func(*Reader) bool) {
 // ReadMapCB reads a map with a callback per entry.
 // Each value the callback reads with ReadVal or ReadNext gets its own limits.
 func (r *Reader) ReadMapCB(fn func(*Reader, string) bool) {
-	// Every entry carries a key of at least one byte; the element budget is left to ReadNext.
 	r.readMapCB(func(n int) bool { return r.allowBlock("decode map", n, 1) }, fn)
 }
 
@@ -245,7 +240,6 @@ func (r *Reader) readMapCB(allow func(n int) bool, fn func(*Reader, string) bool
 			field := r.ReadString()
 			fn(r, field)
 			if r.Error != nil {
-				// The block promised more entries, so the end of input here cuts the map short.
 				r.Error = valueError(r.Error)
 				return
 			}
@@ -253,8 +247,6 @@ func (r *Reader) readMapCB(allow func(n int) bool, fn func(*Reader, string) bool
 	}
 }
 
-// endBlocks reports input that ends where a block header is due after a block was read
-// as cutting the value short, since a complete array or map ends with an empty block.
 func endBlocks(r *Reader, started bool) {
 	if started {
 		r.Error = valueError(r.Error)
@@ -264,11 +256,10 @@ func endBlocks(r *Reader, started bool) {
 var byteType = reflect.TypeFor[byte]()
 
 const (
-	// smallByteArray is the longest byte array whose type is made without counting it.
+	// smallByteArray is the longest byte array whose type does not count toward maxByteArrayTypes.
 	smallByteArray = 1024
 
-	// maxByteArrayTypes is how many types of longer byte arrays the process makes. Go never frees a type, so the fixed
-	// sizes that container files bring with their schemas must not add up without end.
+	// maxByteArrayTypes is how many types of longer byte arrays the process makes, since Go never frees a type.
 	maxByteArrayTypes = 4096
 )
 
@@ -277,7 +268,6 @@ var (
 	byteArrayTypeCount atomic.Int64
 )
 
-// byteArrayType returns the type of a byte array of the given size.
 func byteArrayType(size int) (reflect.Type, error) {
 	if size <= smallByteArray {
 		return reflect.ArrayOf(size, byteType), nil
@@ -306,15 +296,15 @@ func byteSliceToArray(b []byte, size int) (any, error) {
 	return array.Interface(), nil
 }
 
-// readRecord reads rec, counting it toward `Config.MaxDepth` when it can contain itself, as typed decoding does.
 func (r *Reader) readRecord(rec *RecordSchema) map[string]any {
-	if levels := levelsOf(rec); levels > 0 {
+	levels := levelsOf(rec)
+	if levels > 0 {
 		if !r.enterNested(levels) {
 			return nil
 		}
 		defer r.leaveNested(levels)
 	}
-	obj := make(map[string]any, preallocFields(len(rec.Fields()), levelsOf(rec)))
+	obj := make(map[string]any, preallocFields(len(rec.Fields()), levels))
 	for _, field := range rec.Fields() {
 		obj[field.Name()] = r.readNext(field.Type())
 		if r.Error != nil {

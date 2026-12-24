@@ -112,7 +112,6 @@ func (c *DeflateCodec) Decode(b []byte) ([]byte, error) {
 	return data, closeErr
 }
 
-// flateReaders keeps readers for later blocks, since a file may hold many small ones.
 var flateReaders sync.Pool
 
 func borrowFlateReader(b []byte) io.ReadCloser {

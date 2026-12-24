@@ -6,8 +6,7 @@ import (
 	"unsafe"
 )
 
-// createSkipDecoder returns a decoder that reads past a value of schema as it is on the wire, where schema resolution
-// may have left a primitive in the type of its writer and leaves out the fields it sets from defaults.
+// createSkipDecoder returns a decoder that reads past a value of schema as its writer encoded it.
 func createSkipDecoder(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	typ := schema.Type()
 	if primitive, ok := schema.(*PrimitiveSchema); ok {
@@ -127,7 +126,6 @@ func skipDecodersOfFields(rec *RecordSchema, cache map[Schema]ValDecoder) []ValD
 }
 
 type recordSkipDecoder struct {
-	// levels is how many nesting levels each value counts, zero for a record that cannot contain itself.
 	levels   int
 	decoders []ValDecoder
 }
@@ -199,17 +197,17 @@ func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 
 func skipDecoderOfMap(schema Schema, cache map[Schema]ValDecoder) ValDecoder {
 	m := schema.(*MapSchema)
-	decoder := chargeOnStart("decode map", m.value(), createSkipDecoder(m.Values(), cache))
+	decoder := chargeOnStart("decode map", m.entry(), createSkipDecoder(m.Values(), cache))
 
 	return &mapSkipDecoder{
 		decoder: decoder,
-		value:   m.value(),
+		entry:   m.entry(),
 	}
 }
 
 type mapSkipDecoder struct {
 	decoder ValDecoder
-	value   itemShape
+	entry   itemShape
 }
 
 func (d *mapSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
@@ -224,7 +222,7 @@ func (d *mapSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 			continue
 		}
 
-		if !r.allowItems("decode map", l, mapEntryWireSize(d.value)) {
+		if !r.allowItems("decode map", l, d.entry.minWireSize) {
 			return
 		}
 

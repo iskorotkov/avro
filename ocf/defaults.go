@@ -8,14 +8,11 @@ import (
 	"github.com/iskorotkov/avro/v2"
 )
 
-// maxAppendedDefaults is how many bytes the field defaults of an existing file may take when the program appends to it
-// with a schema that differs. The encoder writes them into every record that lacks the fields, so the file decides how
-// much each of them costs.
+// maxAppendedDefaults is how many bytes the field defaults of an existing file may add to each record appended to it.
 const maxAppendedDefaults = 4 << 10
 
-// appendedSchema returns the schema to append values to an existing file with. It is that of the program when both write
-// the same bytes and it knows every default the file has, since a file often lacks the defaults of its fields, and
-// otherwise that of the file.
+// appendedSchema returns the schema to append values to an existing file with: that of the program when both write the same
+// bytes and it knows every default the file has, and otherwise that of the file.
 func appendedSchema(file, own avro.Schema) (avro.Schema, error) {
 	defaults := defaultsOf(file)
 	if own != nil && file.Fingerprint() == own.Fingerprint() && containsKeys(defaultsOf(own), defaults) {
@@ -45,7 +42,6 @@ type fieldKey struct {
 	record, field string
 }
 
-// defaultsOf returns the field defaults of all records of a schema.
 func defaultsOf(schema avro.Schema) map[fieldKey]any {
 	defaults := map[fieldKey]any{}
 	collectDefaults(schema, defaults, map[avro.Schema]struct{}{})
@@ -79,8 +75,7 @@ func collectDefaults(schema avro.Schema, defaults map[fieldKey]any, seen map[avr
 	}
 }
 
-// valueSize returns how many bytes a default takes at most, with the index of a union branch and the length of a text or
-// list counted for each.
+// valueSize returns how many bytes a default takes at most.
 func valueSize(v any) int {
 	const lengthSize = 5
 

@@ -2,8 +2,7 @@ package avro
 
 import "strings"
 
-// canonicalString returns the canonical form of schema, writing nested schemas into one buffer
-// so that the cost grows with the length of the result and not with its nesting.
+// canonicalString returns the canonical form of schema, in time that grows with its length and not with its nesting.
 func canonicalString(schema Schema) string {
 	var b strings.Builder
 	writeCanonical(&b, schema)

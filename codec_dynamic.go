@@ -83,8 +83,7 @@ func (e *interfaceEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	e.dynamic.encode(w, e.schema, obj)
 }
 
-// dynamicEncoders holds the encoders of values whose type is only known as they are encoded. Schemas are told apart by
-// identity, as in a contextKey: a fingerprint walks all that a schema reaches, for each of the schemas that reach it.
+// dynamicEncoders holds the encoders of values whose type is only known as they are encoded.
 type dynamicEncoders struct {
 	encoders sync.Map // map[contextKey]ValEncoder
 }

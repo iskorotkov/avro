@@ -115,8 +115,7 @@ const (
 
 // SchemaCache is a cache of schemas.
 type SchemaCache struct {
-	cache sync.Map // map[string]Schema
-	// defaultValues counts the values of the field defaults parsed into the cache of a schema being parsed.
+	cache         sync.Map // map[string]Schema
 	defaultValues int
 }
 
@@ -225,8 +224,7 @@ type name struct {
 	aliases   []string
 }
 
-// maxNameLength is how long a full name may be. A namespace is repeated in the full name of every type and alias in it,
-// so its length multiplies.
+// maxNameLength bounds a full name, since every type and alias in a namespace repeats it.
 const maxNameLength = 1024
 
 func newName(n, ns string, aliases []string) (name, error) {
@@ -732,7 +730,7 @@ type Field struct {
 	typ     Schema
 	hasDef  bool
 	def     any
-	// defValues is how many values def holds, counting those that nested records fill in from their own defaults.
+	// defValues is how many values def holds, with the defaults it fills in.
 	defValues int
 	order     Order
 
@@ -920,7 +918,6 @@ type EnumSchema struct {
 	// It's only used in the context of write-read schema resolution.
 	encodedSymbols []string
 
-	// resolvedSymbols holds, for each encoded symbol, the one it decodes to, or none.
 	resolvedSymbols lazy[[]string]
 }
 
@@ -1176,7 +1173,7 @@ type MapSchema struct {
 	cacheFingerprinter
 
 	values     Schema
-	valueShape lazy[itemShape]
+	entryShape lazy[itemShape]
 }
 
 // NewMapSchema creates a map schema instance.
@@ -1657,21 +1654,17 @@ func validateName(name string) error {
 	return nil
 }
 
-// maxDefaultValues is how many values the defaults of a parsed schema, or the default of one field, may hold. A record default fills in missing fields from their own
-// defaults, which can double the values at each level of nesting.
+// maxDefaultValues is how many values the defaults of a schema may hold. Nested record defaults can double them per level.
 const maxDefaultValues = 250_000
 
-// bytesPerDefaultValue is how many bytes of a default count as one value.
 const bytesPerDefaultValue = 16
 
-// symbolsPerDefaultValue is how many symbols of an enum count as one value of a default that is looked up in them.
 const symbolsPerDefaultValue = 16
 
 // maxPaddedDefaultSize is the largest fixed type whose default may differ from it in length.
 const maxPaddedDefaultSize = 4096
 
-// validateDefault returns def in the form its schema decodes to, and how many values it holds. It leaves def unchanged,
-// since other schemas may share it.
+// validateDefault returns def in the form its schema decodes to, without changing def, and how many values it holds.
 func validateDefault(name string, schema Schema, def any) (any, int, error) {
 	v := &defaultValidator{}
 	valid, ok := v.validate(schema, def)

@@ -47,17 +47,14 @@ func createDefaultDecoder(d *decoderContext, field *Field, typ reflect2.Type) Va
 }
 
 type defaultDecoder struct {
-	data []byte
-	// values is how many values each use of the default builds without input.
+	data    []byte
 	values  int
 	decoder ValDecoder
 }
 
 // Decode implements ValDecoder.
-// The default is decoded from its own bytes as part of the value being decoded, so it counts toward its limits;
-// a limit it exceeds is reported on r, and one that its field rejects leaves the field as it is. The values it builds
-// without input are charged once, here, so the helper reader charges none.
-// Its strings share the encoded default, which is never written, so a long string default costs nothing to repeat.
+// The default counts toward the limits of the value being decoded, and one that its field rejects leaves the field as it is.
+// Its strings share the encoded default, which is never written.
 func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	if !r.startItem("decode default", d.values) {
 		return
@@ -72,8 +69,7 @@ func (d *defaultDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 }
 
-// defaultCost returns how many values decoding def into typ builds each time. A null, or a plain scalar or string
-// field, is filled in place, sharing the bytes of a string, so it builds nothing.
+// defaultCost returns how many values each use of def builds in typ: none for a null or plain scalar filled in place.
 func defaultCost(def any, typ reflect2.Type) int {
 	if typ.Kind() != reflect.Interface && (def == nil || isPlainScalar(typ)) {
 		return 0
@@ -81,8 +77,7 @@ func defaultCost(def any, typ reflect2.Type) int {
 	return defaultValues(def)
 }
 
-// defaultValues returns how many values a default builds: each of its values, and each byte of its bytes and fixed
-// values. Its strings and map keys share their bytes.
+// defaultValues counts the values of a default and the bytes it copies. Strings and map keys share theirs.
 func defaultValues(v any) int {
 	n := 1
 	switch v := v.(type) {
@@ -103,7 +98,6 @@ func defaultValues(v any) int {
 	return n
 }
 
-// isPlainScalar reports whether typ is a boolean, number or string type that decodes without a text unmarshaler.
 func isPlainScalar(typ reflect2.Type) bool {
 	switch typ.Kind() {
 	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,

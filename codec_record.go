@@ -14,8 +14,7 @@ import (
 func createDecoderOfRecord(d *decoderContext, schema *RecordSchema, typ reflect2.Type) ValDecoder {
 	key := contextKey{schema: schema, rtype: typ.RType()}
 
-	// A record decoder is registered before its fields are built, so a field that holds the record again
-	// reaches it directly.
+	// Registered before its fields are built, so a field that holds the record again reaches it.
 	switch typ.Kind() {
 	case reflect.Struct:
 		dec := &structDecoder{typ: typ, levels: levelsOf(schema)}
@@ -142,8 +141,7 @@ type structFieldDecoder struct {
 }
 
 type structDecoder struct {
-	typ reflect2.Type
-	// levels is how many nesting levels each value counts, zero for a record that cannot contain itself.
+	typ    reflect2.Type
 	levels int
 	fields []*structFieldDecoder
 }
@@ -191,7 +189,7 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 
 		if r.Error != nil {
 			if !errors.Is(r.Error, io.EOF) {
-				r.addErrorContext(field.field[0].field.Name())
+				r.Error = addContext(r.Error, field.field[0].field.Name())
 			}
 			return
 		}
@@ -243,7 +241,6 @@ func encoderOfStruct(e *encoderContext, rec *RecordSchema, typ reflect2.Type) Va
 	return &structEncoder{typ: typ, fields: fields}
 }
 
-// firstBranchEncoder chooses the first branch of a union and writes no value.
 type firstBranchEncoder struct{}
 
 func (firstBranchEncoder) Encode(_ unsafe.Pointer, w *Writer) {
@@ -290,7 +287,7 @@ func (e *structEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 
 		if w.Error != nil && !errors.Is(w.Error, io.EOF) {
 			for _, step := range field.field {
-				w.Error = fmt.Errorf("%s: %w", step.field.Name(), w.Error)
+				w.Error = addContext(w.Error, step.field.Name())
 				return
 			}
 		}
@@ -336,9 +333,8 @@ type recordMapDecoderField struct {
 type recordMapDecoder struct {
 	mapType  *reflect2.UnsafeMapType
 	elemType reflect2.Type
-	// levels is how many nesting levels each value counts, zero for a record that cannot contain itself.
-	levels int
-	fields []recordMapDecoderField
+	levels   int
+	fields   []recordMapDecoderField
 }
 
 func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
@@ -358,7 +354,7 @@ func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		field.decoder.Decode(elemPtr, r)
 		if r.Error != nil {
 			if !errors.Is(r.Error, io.EOF) {
-				r.addErrorContext(d.mapType.String())
+				r.Error = addContext(r.Error, d.mapType.String())
 			}
 			return
 		}
@@ -445,7 +441,7 @@ func (e *recordMapEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 		field.encoder.Encode(valPtr, w)
 
 		if w.Error != nil && !errors.Is(w.Error, io.EOF) {
-			w.Error = fmt.Errorf("%s: %w", field.name, w.Error)
+			w.Error = addContext(w.Error, field.name)
 			return
 		}
 	}

@@ -3,7 +3,6 @@ package avro
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"reflect"
@@ -111,7 +110,7 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 			base := sliceType.UnsafeGetIndex(ptr, size)
 			d.fill(unsafe.Slice((*T)(base), n), r)
 			if r.Error != nil {
-				r.addErrorContext("reading " + sliceType.String())
+				r.Error = addContext(r.Error, "reading "+sliceType.String())
 				return
 			}
 			size += n
@@ -123,7 +122,7 @@ func (d *scalarArrayDecoder[T]) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	if r.Error != nil && !errors.Is(r.Error, io.EOF) {
-		r.addErrorContext(sliceType.String())
+		r.Error = addContext(r.Error, sliceType.String())
 	}
 }
 
@@ -367,7 +366,7 @@ func (e *scalarArrayEncoder[T]) Encode(ptr unsafe.Pointer, w *Writer) {
 			})
 
 			if w.Error != nil && !errors.Is(w.Error, io.EOF) {
-				w.Error = fmt.Errorf("%s: %w", sliceType.String(), w.Error)
+				w.Error = addContext(w.Error, sliceType.String())
 				return
 			}
 		}
@@ -376,7 +375,7 @@ func (e *scalarArrayEncoder[T]) Encode(ptr unsafe.Pointer, w *Writer) {
 	w.WriteBlockHeader(0, 0)
 
 	if w.Error != nil && !errors.Is(w.Error, io.EOF) {
-		w.Error = fmt.Errorf("%v: %w", sliceType, w.Error)
+		w.Error = addContext(w.Error, sliceType.String())
 	}
 }
 

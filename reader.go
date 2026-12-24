@@ -30,20 +30,20 @@ func WithReaderConfig(cfg API) ReaderFunc {
 type Reader struct {
 	cfg    *frozenConfig
 	reader io.Reader
-	sized  lengther
 	slab   []byte
 	buf    []byte
 	head   int
 	tail   int
+	Error  error
+
+	sized lengther
 	// loaded counts the input bytes read before the bytes in buf.
 	loaded int
-	// immutable marks an in-memory buf that is never written, so strings read from it may share its bytes.
+	// immutable marks a buf that is never written, so strings may share its bytes.
 	immutable bool
-	// ownDecoders holds the decoders of a reader of container file data, whose schemas come with the data and must not
-	// pile up in the shared cache. It is nil for other readers.
+	// ownDecoders holds the decoders of container file data, whose schemas must not pile up in the shared cache.
 	ownDecoders map[contextKey]ValDecoder
 	limits      readerLimits
-	Error       error
 }
 
 // NewReader creates a new Reader.
@@ -63,7 +63,6 @@ func NewReader(r io.Reader, bufSize int, opts ...ReaderFunc) *Reader {
 	return reader
 }
 
-// sizedReader returns r when it is a known in-memory reader whose Len reports the unread bytes.
 func sizedReader(r io.Reader) lengther {
 	switch rd := r.(type) {
 	case *bytes.Reader:
@@ -263,6 +262,12 @@ func (r *Reader) ReadLong() int64 {
 		return 0
 	}
 
+	if r.head < r.tail && r.buf[r.head] < 0x80 {
+		v := int64(r.buf[r.head])
+		r.head++
+		return v>>1 ^ -(v & 1)
+	}
+
 	// Fast path: enough bytes in buffer for maximum varint size.
 	if r.tail-r.head >= maxLongBufSize {
 		var v uint64
@@ -319,8 +324,7 @@ func (r *Reader) ReadLong() int64 {
 	}
 }
 
-// readFixed reads a fixed value of size bytes. It checks size against the remaining input before allocating,
-// and when the input length is unknown it grows the value as bytes arrive, so a short input cannot make it allocate size.
+// readFixed reads size bytes, allocating no more than the input backs.
 func (r *Reader) readFixed(size int) []byte {
 	if rem := r.remainingInput(); rem >= 0 {
 		if size > rem {
@@ -340,9 +344,7 @@ func (r *Reader) readFixed(size int) []byte {
 	return b
 }
 
-// readUnionIndex reads the branch index of u, which Avro encodes as a long, and checks it in int64
-// so values above the int range are rejected instead of losing their high bits. It charges the values
-// that take no bytes in the chosen branch as it starts.
+// readUnionIndex reads and checks the branch index of u, and charges the values without input of that branch.
 func (r *Reader) readUnionIndex(u *UnionSchema) (int, bool) {
 	idx := r.ReadLong()
 	if idx < 0 || idx >= int64(len(u.types)) {
@@ -362,8 +364,7 @@ func (r *Reader) readEnumSymbol(enum *EnumSchema) (string, bool) {
 	return enum.Symbol(idx)
 }
 
-// readEnumIndex reads an enum symbol index, which Avro encodes as an int: a varint of at most
-// five bytes whose value fits 32 bits. Longer encodings and higher bits are rejected, not dropped.
+// readEnumIndex reads an enum index of at most five bytes and 32 bits, rejecting longer encodings instead of dropping bits.
 func (r *Reader) readEnumIndex() (int, bool) {
 	var v uint64
 	for i := range maxIntBufSize {
@@ -399,8 +400,7 @@ func (r *Reader) ReadString() string {
 	return *(*string)(unsafe.Pointer(&b))
 }
 
-// readBytes reads a length-prefixed value. When share is set and the value is in the buffer,
-// it returns those bytes of the buffer instead of a copy.
+// readBytes reads a length-prefixed value, returning bytes of the buffer instead of a copy when share is set.
 func (r *Reader) readBytes(fnName, op string, share bool) []byte {
 	size64 := r.ReadLong()
 	if r.Error != nil {

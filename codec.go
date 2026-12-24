@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -101,11 +100,9 @@ func newValueDecoder(cfg *frozenConfig, schema Schema, typ reflect2.Type) ValDec
 	return &valueDecoder{values: valuesWithoutInputOf(schema), decoder: decoderOfType(newDecoderContext(cfg), schema, ptrType.Elem())}
 }
 
-// valueDecoder decodes one whole value, which owns its nesting depth, element budgets and deep error,
-// so every top-level decode starts from fresh limits without each caller having to remember it.
+// valueDecoder decodes one whole value, so every top-level decode starts with fresh limits.
 type valueDecoder struct {
-	// values is how many values a value builds that take no bytes, charged when it opens a value. A value decoded
-	// inside another, as dynamic decoding does, was already charged with the value that holds it.
+	// values is how many values without input the value builds. The value that holds this one has charged them already.
 	values  int
 	decoder ValDecoder
 }
@@ -119,8 +116,7 @@ func (d *valueDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	d.decoder.Decode(ptr, r)
 }
 
-// chargeOnStart returns dec charging the values that take no bytes each item of the given shape builds, and its memory,
-// as the item starts, or dec itself when there is nothing to charge.
+// chargeOnStart returns dec charging each item of the given shape as it starts, or dec itself when there is nothing to charge.
 func chargeOnStart(op string, item itemShape, dec ValDecoder) ValDecoder {
 	if item.valuesWithoutInput == 0 && item.memory < bytesPerMemoryValue {
 		return dec
@@ -129,11 +125,10 @@ func chargeOnStart(op string, item itemShape, dec ValDecoder) ValDecoder {
 	return &startItemDecoder{op: op, item: item, plain: plain, decoder: dec}
 }
 
-// startItemDecoder charges the values that take no bytes an item builds before decoding it.
 type startItemDecoder struct {
 	op   string
 	item itemShape
-	// plain items count nothing but their values, which most often is far from the limit.
+	// plain marks items that count nothing but their values, for a shortcut far from the limit.
 	plain   bool
 	decoder ValDecoder
 }
@@ -165,9 +160,8 @@ func (d *deferEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	d.encoder.Encode(ptr, w)
 }
 
-// encoderLevels returns how many nesting levels the encoder of rec for typ counts: those of rec when it can contain
-// itself, the only way data nests without limit, and typ holds the record itself, as a struct or a map of strings to
-// any value does. A pointer passes the record on to the encoder of the type that holds it.
+// encoderLevels returns how many nesting levels the encoder of rec for typ counts. Only a type that holds the record itself
+// counts; a pointer passes it on.
 func encoderLevels(rec *RecordSchema, typ reflect2.Type) int {
 	switch typ.Kind() {
 	case reflect.Struct:
@@ -181,9 +175,7 @@ func encoderLevels(rec *RecordSchema, typ reflect2.Type) int {
 	return 0
 }
 
-// nestedEncoder bounds the nesting depth of the value encoded by encoder, which also stops cyclic values.
-// It stands in for the encoder of a recursive record while that is built, as deferEncoder does for other records,
-// so each level costs one call.
+// nestedEncoder bounds the nesting of a recursive record, which also stops cyclic values.
 type nestedEncoder struct {
 	levels  int
 	encoder ValEncoder
@@ -197,8 +189,7 @@ func (e *nestedEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	e.encoder.Encode(ptr, w)
 }
 
-// contextKey identifies a record codec within one build. Records are told apart by identity: references lead back to
-// the record itself, and a fingerprint would print the whole schema below each nested record again.
+// contextKey identifies a record codec within one build by the record itself, since a fingerprint walks all that a schema reaches.
 type contextKey struct {
 	schema Schema
 	rtype  uintptr
@@ -207,14 +198,9 @@ type contextKey struct {
 type decoderContext struct {
 	cfg      *frozenConfig
 	decoders map[contextKey]ValDecoder
-	// skips holds the decoders of skipped records, shared by all fields that skip them.
-	skips map[Schema]ValDecoder
-	// structs holds the descriptions of Go structs, since many records of a schema may decode into one.
-	structs map[uintptr]*structDescriptor
-	// defaults builds the encoders of field defaults.
+	skips    map[Schema]ValDecoder
+	structs  map[uintptr]*structDescriptor
 	defaults *encoderContext
-	// late guards the maps once decoding has started, when unions still add the decoders of branches they reach.
-	late sync.Mutex
 }
 
 func newDecoderContext(cfg *frozenConfig) *decoderContext {
@@ -230,7 +216,7 @@ func newDecoderContext(cfg *frozenConfig) *decoderContext {
 type encoderContext struct {
 	cfg      *frozenConfig
 	encoders map[contextKey]ValEncoder
-	// dynamic is shared by all encoders of one build that learn the type of a value as they encode it.
+	// dynamic is shared by all encoders of one build.
 	dynamic *dynamicEncoders
 }
 
@@ -305,7 +291,6 @@ func (c *frozenConfig) EncoderOf(schema Schema, typ reflect2.Type) ValEncoder {
 
 var nullType = reflect2.TypeOf((*null)(nil))
 
-// encoderOfValue returns the encoder of values of typ held in an interface.
 func encoderOfValue(e *encoderContext, schema Schema, typ reflect2.Type) ValEncoder {
 	encoder := encoderOfType(e, schema, typ)
 	if typ.LikePtr() {

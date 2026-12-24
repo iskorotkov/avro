@@ -6,7 +6,6 @@ import (
 	"math/big"
 	"reflect"
 	"strconv"
-	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -717,21 +716,8 @@ func ratFromBytes(b []byte, scale int) *big.Rat {
 	return new(big.Rat).SetFrac(num, powerOfTen(scale))
 }
 
-var powersOfTen [maxDecimalPrecision + 1]atomic.Pointer[big.Int]
-
-// powerOfTen returns ten to the power n, which the caller must not change.
 func powerOfTen(n int) *big.Int {
-	cached := n >= 0 && n < len(powersOfTen)
-	if cached {
-		if power := powersOfTen[n].Load(); power != nil {
-			return power
-		}
-	}
-	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
-	if cached {
-		powersOfTen[n].Store(power)
-	}
-	return power
+	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
 }
 
 func (c *bytesDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {

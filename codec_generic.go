@@ -11,8 +11,7 @@ import (
 )
 
 func genericDecode(typ reflect2.Type, dec ValDecoder, r *Reader) any {
-	// A byte array holds a fixed value, checked against the input before the array is made so a short input cannot
-	// make it allocate. A stream of unknown length is read in steps first.
+	// A short input must not make a large fixed value allocate.
 	if typ.Kind() == reflect.Array {
 		size := typ.Type1().Len()
 		switch rem := r.remainingInput(); {

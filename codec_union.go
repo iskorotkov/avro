@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"unsafe"
 
 	"github.com/modern-go/reflect2"
@@ -20,7 +19,6 @@ type UnionConverter interface {
 	ToAny() (any, error)
 }
 
-// isMapOfAny reports whether typ is a map of strings to values of any type.
 func isMapOfAny(typ reflect2.Type) bool {
 	mapType := typ.(reflect2.MapType)
 	_, isAny := mapType.Elem().(*reflect2.UnsafeEFaceType)
@@ -67,7 +65,6 @@ func createDecoderOfUnion(d *decoderContext, schema *UnionSchema, typ reflect2.T
 	return &errorDecoder{err: fmt.Errorf("avro: %s is unsupported for Avro %s", typ.String(), schema.Type())}
 }
 
-// unionConverterValueDecoder decodes into a UnionConverter held by value, through a pointer to a new one.
 type unionConverterValueDecoder struct {
 	typ     reflect2.Type
 	decoder ValDecoder
@@ -323,7 +320,6 @@ func (d *unionNullableDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	d.decoder.Decode(*(*unsafe.Pointer)(ptr), r)
 }
 
-// setConverted stores obj, which a type converter returned, as the value or as what the pointer at ptr points to.
 func (d *unionNullableDecoder) setConverted(ptr unsafe.Pointer, obj any) error {
 	typ := d.typ.Type1()
 	value := reflect.ValueOf(obj)
@@ -350,7 +346,6 @@ func (d *unionNullableDecoder) setConverted(ptr unsafe.Pointer, obj any) error {
 	return nil
 }
 
-// convertWithoutLoss converts value to typ when that keeps what it holds.
 func convertWithoutLoss(value reflect.Value, typ reflect.Type) (reflect.Value, bool) {
 	from, to := value.Type(), typ
 	switch {
@@ -372,7 +367,7 @@ func convertWithoutLoss(value reflect.Value, typ reflect.Type) (reflect.Value, b
 	}
 }
 
-// clear sets the pointer or slice at ptr to nil. All of a slice is cleared, since its length outlives its data otherwise.
+// clear sets all of the pointer or slice at ptr, since the length of a slice outlives its data otherwise.
 func (d *unionNullableDecoder) clear(ptr unsafe.Pointer) {
 	if d.isPtr {
 		*(*unsafe.Pointer)(ptr) = nil
@@ -515,14 +510,28 @@ func decoderOfResolvedUnion(d *decoderContext, schema Schema, _ reflect2.Type) (
 		types[i] = typ
 	}
 
+	generic := make([]genericBranch, len(union.Types()))
+	for i, schema := range union.Types() {
+		if schema.Type() != Null && (i >= len(decoders) || decoders[i] == nil) {
+			generic[i] = genericBranchOf(d, schema)
+		}
+	}
+
 	return &unionResolvedDecoder{
 		cfg:      d.cfg,
 		schema:   union,
 		types:    types,
 		decoders: decoders,
-		context:  d,
-		generic:  make([]atomic.Pointer[genericBranch], len(union.Types())),
+		generic:  generic,
 	}, nil
+}
+
+func genericBranchOf(d *decoderContext, schema Schema) genericBranch {
+	typ, err := genericReceiver(schema)
+	if err != nil {
+		return genericBranch{err: err}
+	}
+	return genericBranch{typ: typ, decoder: decoderOfType(d, schema, typ)}
 }
 
 type unionResolvedDecoder struct {
@@ -530,33 +539,13 @@ type unionResolvedDecoder struct {
 	schema   *UnionSchema
 	types    []reflect2.Type
 	decoders []ValDecoder
-	context  *decoderContext
-	// generic holds the decoders of branches without a registered type, built when data first selects them.
-	generic []atomic.Pointer[genericBranch]
+	generic  []genericBranch
 }
 
 type genericBranch struct {
 	typ     reflect2.Type
 	decoder ValDecoder
-}
-
-func (d *unionResolvedDecoder) genericBranchOf(i int, schema Schema) (*genericBranch, error) {
-	if branch := d.generic[i].Load(); branch != nil {
-		return branch, nil
-	}
-	typ, err := genericReceiver(schema)
-	if err != nil {
-		return nil, err
-	}
-
-	d.context.late.Lock()
-	defer d.context.late.Unlock()
-	if branch := d.generic[i].Load(); branch != nil {
-		return branch, nil
-	}
-	branch := &genericBranch{typ: typ, decoder: decoderOfType(d.context, schema, typ)}
-	d.generic[i].Store(branch)
-	return branch, nil
+	err     error
 }
 
 func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
@@ -592,9 +581,9 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		// We cannot resolve this, set it to the map type
 		name := schemaTypeName(schema)
 		obj := map[string]any{}
-		branch, err := d.genericBranchOf(i, schema)
-		if err != nil {
-			r.ReportError("Union", err.Error())
+		branch := d.generic[i]
+		if branch.err != nil {
+			r.ReportError("Union", branch.err.Error())
 			return
 		}
 		obj[name] = genericDecode(branch.typ, branch.decoder, r)
@@ -626,11 +615,10 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	*pObj = valueAt(typ, newPtr)
 }
 
-// valueAt returns the value of typ at ptr. Go keeps a struct or an array that amounts to one pointer in an interface as
-// that pointer, also where reflect2 does not know it, as with fields of no size.
+// valueAt returns the value of typ at ptr. reflect2 misses some structs and arrays that Go keeps in an interface as a pointer.
 func valueAt(typ reflect2.Type, ptr unsafe.Pointer) any {
-	if t := typ.Type1(); (t.Kind() == reflect.Struct || t.Kind() == reflect.Array) && t.Size() == unsafe.Sizeof(ptr) {
-		return reflect.NewAt(t, ptr).Elem().Interface()
+	if kind := typ.Kind(); (kind == reflect.Struct || kind == reflect.Array) && typ.Type1().Size() == unsafe.Sizeof(ptr) {
+		return reflect.NewAt(typ.Type1(), ptr).Elem().Interface()
 	}
 	return typ.UnsafeIndirect(ptr)
 }
