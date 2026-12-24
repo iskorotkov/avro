@@ -115,7 +115,7 @@ func (r *Reader) readNext(schema Schema) any {
 	case Bytes:
 		if ls != nil && ls.Type() == Decimal {
 			dec := ls.(*DecimalLogicalSchema)
-			return ratFromBytes(r.ReadBytes(), dec.Scale())
+			return ratFromBytes(r.ReadBytes(), powerOfTen(dec.Scale()))
 		}
 		return r.ReadBytes()
 	case Record:
@@ -186,7 +186,7 @@ func (r *Reader) readNext(schema Schema) any {
 		}
 		if ls != nil && ls.Type() == Decimal {
 			dec := ls.(*DecimalLogicalSchema)
-			return ratFromBytes(obj, dec.Scale())
+			return ratFromBytes(obj, powerOfTen(dec.Scale()))
 		}
 		array, err := byteSliceToArray(obj, size)
 		if err != nil {

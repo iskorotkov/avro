@@ -36,7 +36,7 @@ func createDecoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValDecoder {
 			break
 		}
 		dec := ls.(*DecimalLogicalSchema)
-		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), size: fixed.Size()}
+		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), units: powerOfTen(dec.Scale()), size: fixed.Size()}
 	case reflect.Struct:
 		ls := fixed.Logical()
 		if ls == nil {
@@ -79,7 +79,7 @@ func createEncoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValEncoder {
 			break
 		}
 		dec := ls.(*DecimalLogicalSchema)
-		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), size: fixed.Size()}
+		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), units: powerOfTen(dec.Scale()), size: fixed.Size()}
 
 	case reflect.Struct:
 		ls := fixed.Logical()
@@ -131,6 +131,7 @@ func (c *fixedCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 type fixedDecimalCodec struct {
 	prec  int
 	scale int
+	units *big.Int
 	size  int
 }
 
@@ -139,7 +140,7 @@ func (c *fixedDecimalCodec) Decode(ptr unsafe.Pointer, r *Reader) {
 	if r.Error != nil {
 		return
 	}
-	*(**big.Rat)(ptr) = ratFromBytes(b, c.scale)
+	*(**big.Rat)(ptr) = ratFromBytes(b, c.units)
 }
 
 func (c *fixedDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {
@@ -148,7 +149,7 @@ func (c *fixedDecimalCodec) Encode(ptr unsafe.Pointer, w *Writer) {
 		w.Error = errors.New("avro: cannot encode nil pointer")
 		return
 	}
-	i := (&big.Int{}).Mul(r.Num(), powerOfTen(c.scale))
+	i := (&big.Int{}).Mul(r.Num(), c.units)
 	i = i.Div(i, r.Denom())
 
 	if numDigits, ok := checkDecimalPrecision(i, c.prec); !ok {

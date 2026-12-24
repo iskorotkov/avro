@@ -1241,3 +1241,20 @@ func TestDecoder_UnionIntoUnsupportedType(t *testing.T) {
 		})
 	}
 }
+
+func TestDecoder_UnionInterfaceBuildsNestedUnionsOnce(t *testing.T) {
+	defer ConfigTeardown()
+
+	// Only the first branch of each level has a registered type, so all are decoded as generic values.
+	avro.Register("array:union", []any{})
+	schema := `["int","string"]`
+	for i := range 40 {
+		schema = fmt.Sprintf(`[{"type":"array","items":%s},{"type":"fixed","name":"F%d","size":2}]`, schema, i)
+	}
+
+	var got any
+	err := avro.Unmarshal(avro.MustParse(schema), []byte{0x00, 0x00}, &got)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"array": []any{}}, got)
+}

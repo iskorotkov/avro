@@ -483,68 +483,46 @@ func (e *unionNullableEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 func decoderOfResolvedUnion(d *decoderContext, schema Schema, _ reflect2.Type) (ValDecoder, error) {
 	union := schema.(*UnionSchema)
 
-	types := make([]reflect2.Type, len(union.Types()))
-	decoders := make([]ValDecoder, len(union.Types()))
+	branches := make([]unionBranch, len(union.Types()))
 	for i, schema := range union.Types() {
-		name := unionResolutionName(schema)
-
-		typ, err := d.cfg.resolver.Type(name)
-		if err != nil {
-			if d.cfg.config.UnionResolutionError {
-				return nil, err
-			}
-
-			if d.cfg.config.PartialUnionTypeResolution {
-				decoders[i] = nil
-				types[i] = nil
-				continue
-			}
-
-			decoders = []ValDecoder{}
-			types = []reflect2.Type{}
+		typ, err := d.cfg.resolver.Type(unionResolutionName(schema))
+		if err == nil {
+			branches[i].typ = typ
+			continue
+		}
+		if d.cfg.config.UnionResolutionError {
+			return nil, err
+		}
+		if !d.cfg.config.PartialUnionTypeResolution {
+			clear(branches)
 			break
 		}
-
-		decoder := decoderOfType(d, schema, typ)
-		decoders[i] = decoder
-		types[i] = typ
 	}
-
-	generic := make([]genericBranch, len(union.Types()))
+	// Each branch is built once, after all types are known, since a second build at each level of nesting doubles the cost.
 	for i, schema := range union.Types() {
-		if schema.Type() != Null && (i >= len(decoders) || decoders[i] == nil) {
-			generic[i] = genericBranchOf(d, schema)
+		branch := &branches[i]
+		if branch.typ == nil && schema.Type() != Null {
+			branch.generic = true
+			branch.typ, branch.err = genericReceiver(schema)
+		}
+		if branch.typ != nil {
+			branch.decoder = decoderOfType(d, schema, branch.typ)
 		}
 	}
 
-	return &unionResolvedDecoder{
-		cfg:      d.cfg,
-		schema:   union,
-		types:    types,
-		decoders: decoders,
-		generic:  generic,
-	}, nil
-}
-
-func genericBranchOf(d *decoderContext, schema Schema) genericBranch {
-	typ, err := genericReceiver(schema)
-	if err != nil {
-		return genericBranch{err: err}
-	}
-	return genericBranch{typ: typ, decoder: decoderOfType(d, schema, typ)}
+	return &unionResolvedDecoder{schema: union, branches: branches}, nil
 }
 
 type unionResolvedDecoder struct {
-	cfg      *frozenConfig
 	schema   *UnionSchema
-	types    []reflect2.Type
-	decoders []ValDecoder
-	generic  []genericBranch
+	branches []unionBranch
 }
 
-type genericBranch struct {
+type unionBranch struct {
 	typ     reflect2.Type
 	decoder ValDecoder
+	// generic marks a branch without a registered type, whose value is held in a map by the name of its schema.
+	generic bool
 	err     error
 }
 
@@ -572,27 +550,17 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		*pObj = obj
 	}()
 
-	if i >= len(d.decoders) || d.decoders[i] == nil {
-		if d.cfg.config.UnionResolutionError {
-			r.ReportError("decode union type", "unknown union type")
-			return
-		}
-
-		// We cannot resolve this, set it to the map type
-		name := schemaTypeName(schema)
-		obj := map[string]any{}
-		branch := d.generic[i]
-		if branch.err != nil {
-			r.ReportError("Union", branch.err.Error())
-			return
-		}
-		obj[name] = genericDecode(branch.typ, branch.decoder, r)
-
-		*pObj = obj
+	branch := d.branches[i]
+	if branch.err != nil {
+		r.ReportError("Union", branch.err.Error())
+		return
+	}
+	if branch.generic {
+		*pObj = map[string]any{schemaTypeName(schema): genericDecode(branch.typ, branch.decoder, r)}
 		return
 	}
 
-	typ := d.types[i]
+	typ := branch.typ
 	var newPtr unsafe.Pointer
 	switch typ.Kind() {
 	case reflect.Map:
@@ -610,7 +578,7 @@ func (d *unionResolvedDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 		}
 	}
 
-	d.decoders[i].Decode(newPtr, r)
+	branch.decoder.Decode(newPtr, r)
 
 	*pObj = valueAt(typ, newPtr)
 }
