@@ -1940,3 +1940,25 @@ func openFile(t *testing.T, content []byte) *os.File {
 	require.NoError(t, err)
 	return file
 }
+
+func TestDecoder_BlockWithFewerValuesThanItCounts(t *testing.T) {
+	var buf bytes.Buffer
+	enc, err := ocf.NewEncoder(`"long"`, &buf)
+	require.NoError(t, err)
+	require.NoError(t, enc.Encode(int64(1)))
+	require.NoError(t, enc.Close())
+	file := buf.Bytes()
+	const blockTail = 1 + 16
+	file[len(file)-blockTail-2] = 4
+
+	dec, err := ocf.NewDecoder(bytes.NewReader(file))
+	require.NoError(t, err)
+
+	var got int64
+	require.True(t, dec.HasNext())
+	require.NoError(t, dec.Decode(&got))
+	require.True(t, dec.HasNext())
+	require.ErrorIs(t, dec.Decode(&got), io.ErrUnexpectedEOF)
+	assert.False(t, dec.HasNext())
+	require.ErrorIs(t, dec.Error(), io.ErrUnexpectedEOF)
+}

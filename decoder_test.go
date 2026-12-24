@@ -2,10 +2,12 @@ package avro_test
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"slices"
 	"strconv"
 	"testing"
+	"testing/iotest"
 
 	"github.com/iskorotkov/avro/v2"
 	"github.com/stretchr/testify/assert"
@@ -352,4 +354,15 @@ func largeBlockCases() []largeBlockCase {
 		{name: "generic array", schema: arrayOf(`"long"`), value: make([]int64, items), newTyped: newOf[any]},
 		{name: "map", schema: mapOf(`"long"`), value: numberedEntries(items), newTyped: newOf[map[string]int64]},
 	}
+}
+
+func TestDecoder_DecodeReturnsReaderErrorBetweenValues(t *testing.T) {
+	errReset := errors.New("connection reset")
+	dec, err := avro.NewDecoder("int", io.MultiReader(bytes.NewReader([]byte{0x36}), iotest.ErrReader(errReset)))
+	require.NoError(t, err)
+
+	var got int
+	require.NoError(t, dec.Decode(&got))
+	assert.Equal(t, 27, got)
+	require.ErrorIs(t, dec.Decode(&got), errReset)
 }

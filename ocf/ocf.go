@@ -213,6 +213,9 @@ func (d *Decoder) Decode(v any) error {
 	d.count--
 
 	err := d.decoder.Decode(v)
+	if errors.Is(err, io.EOF) {
+		err = fmt.Errorf("decoder: block holds fewer values than it counts: %w", io.ErrUnexpectedEOF)
+	}
 	if err != nil {
 		// The next value starts where this one should have ended, so nothing after it can be read.
 		d.count = 0

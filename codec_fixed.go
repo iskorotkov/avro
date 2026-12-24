@@ -12,99 +12,56 @@ import (
 )
 
 func createDecoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValDecoder {
-	switch typ.Kind() {
-	case reflect.Array:
-		arrayType := typ.(reflect2.ArrayType)
-		if arrayType.Elem().Kind() != reflect.Uint8 || arrayType.Len() != fixed.Size() {
-			break
-		}
-		return &fixedCodec{arrayType: typ.(*reflect2.UnsafeArrayType)}
-	case reflect.Slice:
-		if typ.(reflect2.SliceType).Elem().Kind() != reflect.Uint8 {
-			break
-		}
-		return &fixedBytesCodec{size: fixed.Size()}
-	case reflect.Uint64:
-		if fixed.Size() != 8 {
-			break
-		}
-
-		return &fixedUint64Codec{}
-	case reflect.Pointer:
-		ptrType := typ.(*reflect2.UnsafePtrType)
-		elemType := ptrType.Elem()
-
-		ls := fixed.Logical()
-		typ1 := elemType.Type1()
-		if elemType.Kind() != reflect.Struct || !typ1.ConvertibleTo(ratType) || ls == nil ||
-			ls.Type() != Decimal {
-			break
-		}
-		dec := ls.(*DecimalLogicalSchema)
-		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), units: powerOfTen(dec.Scale()), size: fixed.Size()}
-	case reflect.Struct:
-		ls := fixed.Logical()
-		if ls == nil {
-			break
-		}
-		typ1 := typ.Type1()
-		if !typ1.ConvertibleTo(durType) || ls.Type() != Duration {
-			break
-		}
-		return &fixedDurationCodec{}
+	if codec := codecOfFixed(fixed, typ); codec != nil {
+		return codec
 	}
-
-	return &errorDecoder{
-		err: fmt.Errorf("avro: %s is unsupported for Avro %s, size=%d", typ.String(), fixed.Type(), fixed.Size()),
-	}
+	return &errorDecoder{err: unsupportedFixed(fixed, typ)}
 }
 
 func createEncoderOfFixed(fixed *FixedSchema, typ reflect2.Type) ValEncoder {
+	if codec := codecOfFixed(fixed, typ); codec != nil {
+		return codec
+	}
+	return &errorEncoder{err: unsupportedFixed(fixed, typ)}
+}
+
+func unsupportedFixed(fixed *FixedSchema, typ reflect2.Type) error {
+	return fmt.Errorf("avro: %s is unsupported for Avro %s, size=%d", typ.String(), fixed.Type(), fixed.Size())
+}
+
+type valCodec interface {
+	ValDecoder
+	ValEncoder
+}
+
+func codecOfFixed(fixed *FixedSchema, typ reflect2.Type) valCodec {
+	ls := fixed.Logical()
 	switch typ.Kind() {
 	case reflect.Array:
-		arrayType := typ.(reflect2.ArrayType)
-		if arrayType.Elem().Kind() != reflect.Uint8 || arrayType.Len() != fixed.Size() {
-			break
+		arrayType := typ.(*reflect2.UnsafeArrayType)
+		if arrayType.Elem().Kind() == reflect.Uint8 && arrayType.Len() == fixed.Size() {
+			return &fixedCodec{arrayType: arrayType}
 		}
-		return &fixedCodec{arrayType: typ.(*reflect2.UnsafeArrayType)}
 	case reflect.Slice:
-		if typ.(reflect2.SliceType).Elem().Kind() != reflect.Uint8 {
-			break
+		if typ.(reflect2.SliceType).Elem().Kind() == reflect.Uint8 {
+			return &fixedBytesCodec{size: fixed.Size()}
 		}
-		return &fixedBytesCodec{size: fixed.Size()}
 	case reflect.Uint64:
-		if fixed.Size() != 8 {
-			break
+		if fixed.Size() == 8 {
+			return &fixedUint64Codec{}
 		}
-
-		return &fixedUint64Codec{}
 	case reflect.Pointer:
-		ptrType := typ.(*reflect2.UnsafePtrType)
-		elemType := ptrType.Elem()
-
-		ls := fixed.Logical()
-		typ1 := elemType.Type1()
-		if elemType.Kind() != reflect.Struct || !typ1.ConvertibleTo(ratType) || ls == nil ||
-			ls.Type() != Decimal {
-			break
+		elemType := typ.(*reflect2.UnsafePtrType).Elem()
+		dec, isDecimal := ls.(*DecimalLogicalSchema)
+		if isDecimal && elemType.Kind() == reflect.Struct && elemType.Type1().ConvertibleTo(ratType) {
+			return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), units: powerOfTen(dec.Scale()), size: fixed.Size()}
 		}
-		dec := ls.(*DecimalLogicalSchema)
-		return &fixedDecimalCodec{prec: dec.Precision(), scale: dec.Scale(), units: powerOfTen(dec.Scale()), size: fixed.Size()}
-
 	case reflect.Struct:
-		ls := fixed.Logical()
-		if ls == nil {
-			break
-		}
-		typ1 := typ.Type1()
-		if typ1.ConvertibleTo(durType) && ls.Type() == Duration {
+		if ls != nil && ls.Type() == Duration && typ.Type1().ConvertibleTo(durType) {
 			return &fixedDurationCodec{}
 		}
 	}
-
-	return &errorEncoder{
-		err: fmt.Errorf("avro: %s is unsupported for Avro %s, size=%d", typ.String(), fixed.Type(), fixed.Size()),
-	}
+	return nil
 }
 
 type fixedUint64Codec struct{}

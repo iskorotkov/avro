@@ -5,6 +5,9 @@ import (
 	"io"
 	"reflect"
 	"time"
+	"unsafe"
+
+	"github.com/modern-go/reflect2"
 )
 
 // ReadNext reads the next Avro element as a generic interface.
@@ -260,9 +263,10 @@ func (r *Reader) readGenericFixed(size int) any {
 	if size > maxGenericByteArray {
 		value = r.readFixed(size)
 	} else if r.allowFixed(size) && r.Error == nil {
-		array := newByteArray(size)
-		r.Read(array.Bytes())
-		value = array.Interface()
+		typ := reflect2.Type2(reflect.ArrayOf(size, byteType))
+		array := typ.UnsafeNew()
+		r.Read(unsafe.Slice((*byte)(array), size))
+		value = valueAt(typ, array)
 	}
 	if r.Error != nil {
 		return nil
