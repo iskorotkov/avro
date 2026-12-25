@@ -1,7 +1,10 @@
 package ocf
 
 import (
+	"bytes"
+	"compress/flate"
 	"math/rand"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,6 +33,54 @@ func TestZstdEncodeDecodeHighEntropyShort(t *testing.T) {
 	input := makeTestData(7, func() byte { return byte(rand.Uint32()) })
 
 	verifyZstdEncodeDecode(t, input)
+}
+
+func TestDeflateEncodeMatchesFreshWriter(t *testing.T) {
+	var wg sync.WaitGroup
+	for level := flate.HuffmanOnly; level <= flate.BestCompression; level++ {
+		codec, err := resolveCodec(Deflate, codecOptions{DeflateCompressionLevel: level})
+		require.NoError(t, err)
+
+		inputs := [][]byte{
+			makeTestData(8762, func() byte { return 'a' }),
+			nil,
+			makeTestData(8762, func() byte { return byte(rand.Uint32()) }),
+			makeTestData(7, func() byte { return 'b' }),
+			makeTestData(70_000, func() byte { return byte(rand.Uint32() % 4) }),
+		}
+		for range 2 {
+			wg.Go(func() {
+				var got [][]byte
+				for _, input := range inputs {
+					got = append(got, codec.Encode(input))
+				}
+				for i, input := range inputs {
+					var want bytes.Buffer
+					w, err := flate.NewWriter(&want, level)
+					if !assert.NoError(t, err) {
+						return
+					}
+					_, _ = w.Write(input)
+					_ = w.Close()
+					assert.Equal(t, want.Bytes(), got[i], "level %d, input %d", level, i)
+				}
+			})
+		}
+	}
+	wg.Wait()
+}
+
+func BenchmarkDeflateEncode(b *testing.B) {
+	input := makeTestData(8762, func() byte { return byte(rand.Uint32() % 16) })
+
+	codec, err := resolveCodec(Deflate, codecOptions{DeflateCompressionLevel: flate.DefaultCompression})
+	require.NoError(b, err)
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		codec.Encode(input)
+	}
 }
 
 /*
