@@ -1,6 +1,7 @@
 package avro_test
 
 import (
+	"fmt"
 	"math/big"
 	"slices"
 	"strconv"
@@ -1266,4 +1267,46 @@ type textCopy string
 func (c *textCopy) UnmarshalText(b []byte) error {
 	*c = textCopy(b)
 	return nil
+}
+
+func TestSchemaCompatibility_ResolveNestedRecordOfSeveralWriters(t *testing.T) {
+	defer ConfigTeardown()
+
+	type nested struct {
+		A float64 `avro:"a"`
+		B float64 `avro:"b"`
+	}
+	type inner struct {
+		N nested `avro:"n"`
+	}
+	type record struct {
+		First  nested `avro:"first"`
+		Second any    `avro:"second"`
+	}
+	const schema = `{"type":"record","name":"R","fields":[
+		{"name":"first","type":{"type":"record","name":"N","fields":[{"name":"a","type":%q},{"name":"b","type":%q}]}},
+		{"name":"second","type":{"type":"record","name":"I","fields":[{"name":"n","type":"N"}]}}]}`
+	parse := func(a, b string) avro.Schema {
+		s, err := avro.ParseWithCache(fmt.Sprintf(schema, a, b), "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return s
+	}
+
+	for _, writer := range []struct {
+		schema avro.Schema
+		value  map[string]any
+	}{
+		{schema: parse("int", "double"), value: map[string]any{"a": 1, "b": 2.0}},
+		{schema: parse("double", "int"), value: map[string]any{"a": 1.0, "b": 2}},
+	} {
+		data, err := avro.Marshal(writer.schema, map[string]any{"first": writer.value, "second": map[string]any{"n": writer.value}})
+		require.NoError(t, err)
+		resolved, err := avro.NewSchemaCompatibility().Resolve(parse("double", "double"), writer.schema)
+		require.NoError(t, err)
+
+		got := record{Second: &inner{}}
+		require.NoError(t, avro.Unmarshal(resolved, data, &got))
+		want := nested{A: 1, B: 2}
+		assert.Equal(t, record{First: want, Second: &inner{N: want}}, got)
+	}
 }
