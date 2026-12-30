@@ -1,0 +1,96 @@
+// icount counts instructions per operation of Go benchmarks under valgrind.
+// It runs each benchmark with a few and with many iterations and reports the difference per iteration, so start-up and set-up cancel out.
+// usage: icount -out f.tsv -reps 1 -budget 300us [-re regex] name=dir=binary ...
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var line = regexp.MustCompile(`(?m)^(Benchmark\S+)\s+\d+\s+([\d.]+) ns/op`)
+var refs = regexp.MustCompile(`I\s+refs:\s+([\d,]+)`)
+
+func env(kv ...string) []string {
+	return append(os.Environ(), append([]string{"GOGC=off", "GOMAXPROCS=1"}, kv...)...)
+}
+
+func pattern(b string) string {
+	p := strings.Split(b, "/")
+	for i := range p {
+		p[i] = "^" + regexp.QuoteMeta(p[i]) + "$"
+	}
+	return strings.Join(p, "/")
+}
+
+func count(dir, bin, b string, n int) (int64, error) {
+	c := exec.Command("valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", bin,
+		"-test.run=^$", "-test.bench="+pattern(b), "-test.benchtime="+strconv.Itoa(n)+"x")
+	c.Dir, c.Env = dir, env()
+	out, err := c.CombinedOutput()
+	m := refs.FindSubmatch(out)
+	if err != nil || m == nil || !strings.Contains(string(out), b) {
+		return 0, fmt.Errorf("%s: %v %.300s", b, err, out)
+	}
+	return strconv.ParseInt(strings.ReplaceAll(string(m[1]), ",", ""), 10, 64)
+}
+
+func main() {
+	out := flag.String("out", "icount.tsv", "")
+	reps := flag.Int("reps", 1, "")
+	budget := flag.Duration("budget", 4*time.Millisecond, "native time of the long run")
+	re := flag.String("re", ".", "")
+	par := flag.Int("p", runtime.NumCPU(), "")
+	flag.Parse()
+	f, _ := os.Create(*out)
+	defer f.Close()
+	iters := map[string]int{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, *par)
+	for _, a := range flag.Args() {
+		s := strings.SplitN(a, "=", 3)
+		c := exec.Command(s[2], "-test.run=^$", "-test.bench="+*re, "-test.benchtime=5ms")
+		c.Dir, c.Env = s[1], env()
+		o, err := c.Output()
+		if err != nil {
+			panic(err)
+		}
+		for _, m := range line.FindAllSubmatch(o, -1) {
+			b := string(m[1])
+			ns, _ := strconv.ParseFloat(string(m[2]), 64)
+			if iters[b] == 0 {
+				iters[b] = max(20, int(float64(budget.Nanoseconds())/ns))
+			}
+			n := iters[b]
+			for r := range *reps {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					t := time.Now()
+					k := max(4, n/20)
+					x, e1 := count(s[1], s[2], b, k)
+					y, e2 := count(s[1], s[2], b, n)
+					if e1 != nil || e2 != nil {
+						fmt.Fprintln(os.Stderr, e1, e2)
+						return
+					}
+					mu.Lock()
+					fmt.Fprintf(f, "%s\t%s\t%d\t%d\t%.2f\t%.1f\n", s[0], b, r, n, float64(y-x)/float64(n-k), time.Since(t).Seconds())
+					mu.Unlock()
+				}()
+			}
+		}
+	}
+	wg.Wait()
+}
