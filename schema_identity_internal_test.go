@@ -2,6 +2,7 @@ package avro
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,7 +25,7 @@ func TestExternalRefsIdentity(t *testing.T) {
 	}{
 		{name: "primitive", schema: NewPrimitiveSchema(Int, nil), want: nil},
 		{name: "definition", schema: enum, want: nil},
-		{name: "external ref", schema: NewArraySchema(NewRefSchema(enum)), want: enumFP[:]},
+		{name: "external ref", schema: NewArraySchema(NewRefSchema(enum)), want: append(enumFP[:], "@0:32;"...)},
 		{
 			name:   "ref after definition",
 			schema: mustNewUnion(t, NewArraySchema(enum), NewMapSchema(NewRefSchema(enum))),
@@ -33,12 +34,12 @@ func TestExternalRefsIdentity(t *testing.T) {
 		{
 			name:   "duplicate external ref",
 			schema: mustNewUnion(t, NewArraySchema(NewRefSchema(enum)), NewMapSchema(NewRefSchema(enum))),
-			want:   enumFP[:],
+			want:   append(enumFP[:], "@0:32;@0:38;"...),
 		},
 		{
 			name:   "transitive external ref",
 			schema: NewArraySchema(NewRefSchema(inner)),
-			want:   append(append([]byte{}, innerFP[:]...), otherFP[:]...),
+			want:   slices.Concat(innerFP[:], otherFP[:], []byte("@0:32;@0:70;")),
 		},
 	}
 	for _, tt := range tests {
@@ -54,6 +55,59 @@ func TestExternalRefsIdentity_RecursiveRecord(t *testing.T) {
 
 	assert.Empty(t, identityBeyondFingerprint(schema))
 	assert.Equal(t, schema.Fingerprint(), schema.CacheFingerprint())
+}
+
+func TestCacheFingerprint_TellsApartWhereSchemasDiffer(t *testing.T) {
+	parse := func(a, b string) Schema {
+		const nested = `{"type":"record","name":"N","fields":[{"name":"a","type":%q},{"name":"b","type":%q}]}`
+		s, err := ParseWithCache(fmt.Sprintf(nested, a, b), "", &SchemaCache{})
+		require.NoError(t, err)
+		return s
+	}
+	promoted := func(a, b string) Schema {
+		s, err := NewSchemaCompatibility().Resolve(parse("double", "double"), parse(a, b))
+		require.NoError(t, err)
+		return s
+	}
+	record := func(name string, types ...Schema) Schema {
+		fields := make([]*Field, len(types))
+		for i, typ := range types {
+			fields[i] = mustNewField(t, fmt.Sprintf("f%d", i), typ)
+		}
+		r, err := NewRecordSchema(name, "", fields)
+		require.NoError(t, err)
+		return r
+	}
+	plain := promoted("double", "double")
+	one, other := record("M", NewPrimitiveSchema(Int, nil)), record("M", NewPrimitiveSchema(String, nil))
+	ref := func(s Schema) Schema { return NewRefSchema(s.(NamedSchema)) }
+
+	tests := []struct {
+		name string
+		a, b Schema
+	}{
+		{
+			name: "field with a promotion",
+			a:    record("R", promoted("int", "double")),
+			b:    record("R", promoted("double", "int")),
+		},
+		{
+			name: "one of two definitions of a name",
+			a:    record("R", promoted("int", "double"), plain),
+			b:    record("R", plain, promoted("int", "double")),
+		},
+		{
+			name: "reference to another type of the same name",
+			a:    record("R", one, other, ref(one)),
+			b:    record("R", one, other, ref(other)),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.a.Fingerprint(), tt.b.Fingerprint())
+			assert.NotEqual(t, tt.a.CacheFingerprint(), tt.b.CacheFingerprint())
+		})
+	}
 }
 
 func mustNewField(t *testing.T, name string, typ Schema) *Field {
