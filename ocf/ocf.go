@@ -129,7 +129,7 @@ func WithMaxDecompressedBlockBytes(n int) DecoderFunc {
 type Decoder struct {
 	reader      *avro.Reader
 	resetReader *bytesx.ResetReader
-	decoder     *avro.Decoder
+	block       *avro.Reader
 	meta        map[string][]byte
 	sync        [16]byte
 	schema      avro.Schema
@@ -167,7 +167,7 @@ func NewDecoder(r io.Reader, opts ...DecoderFunc) (*Decoder, error) {
 	return &Decoder{
 		reader:        reader,
 		resetReader:   decReader,
-		decoder:       cfg.DecoderConfig.NewDecoder(h.Schema, decReader),
+		block:         avro.NewReader(decReader, 0, avro.WithReaderConfig(cfg.DecoderConfig)),
 		meta:          h.Meta,
 		sync:          h.Sync,
 		codec:         h.Codec,
@@ -189,19 +189,22 @@ func (d *Decoder) Schema() avro.Schema {
 
 // HasNext determines if there is another value to read.
 func (d *Decoder) HasNext() bool {
-	if d.reader.Error != nil {
-		return false
-	}
-
-	if d.count <= 0 {
+	for d.count <= 0 && d.reader.Error == nil {
+		if d.hasUnreadData() {
+			d.reader.Error = errors.New("decoder: block holds more data than the values it counts")
+			break
+		}
 		d.count = d.readBlock()
 	}
 
-	if d.reader.Error != nil {
-		return false
-	}
+	return d.reader.Error == nil
+}
 
-	return d.count > 0
+func (d *Decoder) hasUnreadData() bool {
+	_ = d.block.Peek()
+	atEnd := errors.Is(d.block.Error, io.EOF)
+	d.block.Error = nil
+	return !atEnd
 }
 
 // Decode reads the next Avro encoded value from its input and stores it in the value pointed to by v.
@@ -212,9 +215,10 @@ func (d *Decoder) Decode(v any) error {
 
 	d.count--
 
-	err := d.decoder.Decode(v)
+	d.block.ReadVal(d.schema, v)
+	err := d.block.Error
 	if errors.Is(err, io.EOF) {
-		err = fmt.Errorf("decoder: block holds fewer values than it counts: %w", io.ErrUnexpectedEOF)
+		err = fmt.Errorf("decoder: block holds fewer values than it counts: %w: %s", io.ErrUnexpectedEOF, err.Error())
 	}
 	if err != nil {
 		// The next value starts where this one should have ended, so nothing after it can be read.

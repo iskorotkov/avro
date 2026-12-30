@@ -356,12 +356,10 @@ func TestDecoder_DeflateCapAtMaxIntDoesNotOverflow(t *testing.T) {
 }
 
 func TestDecoder_DeflateDecompressedSizeBoundary(t *testing.T) {
-	original := buildOCF(t, ocf.Deflate, []int64{1, 2, 3})
-	body := craftDeflate(t, bytes.Repeat([]byte{0}, 1024))
-	mutated := replaceFirstBlockPayload(t, original, body)
+	original := buildOCF(t, ocf.Deflate, make([]int64, 1024))
 
 	t.Run("exactly at cap decodes", func(t *testing.T) {
-		dec, err := ocf.NewDecoder(bytes.NewReader(mutated), ocf.WithMaxDecompressedBlockBytes(1024))
+		dec, err := ocf.NewDecoder(bytes.NewReader(original), ocf.WithMaxDecompressedBlockBytes(1024))
 		require.NoError(t, err)
 		defer dec.Close()
 
@@ -372,11 +370,11 @@ func TestDecoder_DeflateDecompressedSizeBoundary(t *testing.T) {
 			n++
 		}
 		require.NoError(t, dec.Error())
-		assert.Equal(t, 3, n)
+		assert.Equal(t, 1024, n)
 	})
 
 	t.Run("one byte over cap rejected", func(t *testing.T) {
-		dec, err := ocf.NewDecoder(bytes.NewReader(mutated), ocf.WithMaxDecompressedBlockBytes(1023))
+		dec, err := ocf.NewDecoder(bytes.NewReader(original), ocf.WithMaxDecompressedBlockBytes(1023))
 		require.NoError(t, err)
 		defer dec.Close()
 

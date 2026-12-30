@@ -1914,6 +1914,17 @@ func TestNewEncoder_RefusesFileCutInsideBlock(t *testing.T) {
 func fileOf(t *testing.T, schema string, count int64, codec ocf.CodecName, data []byte) *bytes.Buffer {
 	t.Helper()
 
+	return fileOfBlocks(t, schema, codec, fileBlock{count: count, data: data})
+}
+
+type fileBlock struct {
+	count int64
+	data  []byte
+}
+
+func fileOfBlocks(t *testing.T, schema string, codec ocf.CodecName, blocks ...fileBlock) *bytes.Buffer {
+	t.Helper()
+
 	sync := [16]byte{1}
 	buf := &bytes.Buffer{}
 	enc, err := ocf.NewEncoder(schema, buf, ocf.WithCodec(codec), ocf.WithSyncBlock(sync), ocf.WithEncoderSchemaCache(&avro.SchemaCache{}))
@@ -1921,9 +1932,11 @@ func fileOf(t *testing.T, schema string, count int64, codec ocf.CodecName, data 
 	require.NoError(t, enc.Close())
 
 	w := avro.NewWriter(buf, 0)
-	w.WriteLong(count)
-	w.WriteBytes(data)
-	_, _ = w.Write(sync[:])
+	for _, block := range blocks {
+		w.WriteLong(block.count)
+		w.WriteBytes(block.data)
+		_, _ = w.Write(sync[:])
+	}
 	require.NoError(t, w.Flush())
 	return buf
 }
@@ -1961,4 +1974,45 @@ func TestDecoder_BlockWithFewerValuesThanItCounts(t *testing.T) {
 	require.ErrorIs(t, dec.Decode(&got), io.ErrUnexpectedEOF)
 	assert.False(t, dec.HasNext())
 	require.ErrorIs(t, dec.Error(), io.ErrUnexpectedEOF)
+}
+
+func TestDecoder_ReadsEveryValueOfEveryBlock(t *testing.T) {
+	const nullRecord = `{"type":"record","name":"NullRecord","fields":[{"name":"a","type":"null"}]}`
+	one, two := binary.AppendVarint(nil, 1), binary.AppendVarint(nil, 2)
+	tests := []struct {
+		name    string
+		schema  string
+		blocks  []fileBlock
+		want    []any
+		wantErr string
+	}{
+		{name: "empty block between others", schema: `"long"`, blocks: []fileBlock{{1, one}, {0, nil}, {0, nil}, {1, two}}, want: []any{int64(1), int64(2)}},
+		{name: "empty first block", schema: `"long"`, blocks: []fileBlock{{0, nil}, {1, one}}, want: []any{int64(1)}},
+		{name: "empty last block", schema: `"long"`, blocks: []fileBlock{{1, one}, {0, nil}}, want: []any{int64(1)}},
+		{name: "records of nulls", schema: nullRecord, blocks: []fileBlock{{2, nil}, {1, nil}}, want: []any{map[string]any{"a": nil}, map[string]any{"a": nil}, map[string]any{"a": nil}}},
+		{name: "data after the last value", schema: `"long"`, blocks: []fileBlock{{1, slices.Concat(one, two)}, {1, one}}, want: []any{int64(1)}, wantErr: "more data than the values it counts"},
+		{name: "data after the last value of the last block", schema: `"long"`, blocks: []fileBlock{{1, slices.Concat(one, two)}}, want: []any{int64(1)}, wantErr: "more data than the values it counts"},
+		{name: "data after records of nulls", schema: nullRecord, blocks: []fileBlock{{1, one}}, want: []any{map[string]any{"a": nil}}, wantErr: "more data than the values it counts"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dec, err := ocf.NewDecoder(fileOfBlocks(t, test.schema, ocf.Null, test.blocks...))
+			require.NoError(t, err)
+
+			var got []any
+			for dec.HasNext() {
+				var v any
+				require.NoError(t, dec.Decode(&v))
+				got = append(got, v)
+			}
+
+			assert.Equal(t, test.want, got)
+			if test.wantErr == "" {
+				assert.NoError(t, dec.Error())
+			} else {
+				assert.ErrorContains(t, dec.Error(), test.wantErr)
+			}
+		})
+	}
 }
