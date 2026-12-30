@@ -1,0 +1,137 @@
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkArrayEncode_Int32_1B/n=10-4      	  212481	       106.6 ns/op	 121.98 MB/s	       108.4 cpu-ns/op	      1038 ins/op	      40 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=100-4     	  135140	       197.4 ns/op	 531.89 MB/s	       198.2 cpu-ns/op	         0.06208 ins/op	     136 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=1000-4    	   23144	      1147 ns/op	 907.66 MB/s	      1152 cpu-ns/op	     21827 ins/op	    1176 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=10-4      	  241238	        98.70 ns/op	 233.03 MB/s	       103.6 cpu-ns/op	      1743 ins/op	      48 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=100-4     	  119025	       236.9 ns/op	 865.31 MB/s	       237.9 cpu-ns/op	      3918 ins/op	     232 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=1000-4    	   17803	      1475 ns/op	1383.83 MB/s	      1482 cpu-ns/op	         0.4713 ins/op	    2072 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=10-4    	  188112	       128.0 ns/op	 336.03 MB/s	       134.3 cpu-ns/op	         1.655 ins/op	      72 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=100-4   	   64684	       429.1 ns/op	 943.93 MB/s	       430.6 cpu-ns/op	         0.1406 ins/op	     440 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=1000-4  	    7620	      3146 ns/op	1284.40 MB/s	      3163 cpu-ns/op	     59229 ins/op	    4120 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=10-4      	  252621	        94.20 ns/op	 138.00 MB/s	        98.37 cpu-ns/op	      1064 ins/op	      40 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=100-4     	  134698	       193.5 ns/op	 542.56 MB/s	       194.1 cpu-ns/op	      3266 ins/op	     136 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=1000-4    	   23493	      1157 ns/op	 899.63 MB/s	      1162 cpu-ns/op	         0.3633 ins/op	    1176 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=10-4      	  245392	        98.01 ns/op	 234.66 MB/s	       102.7 cpu-ns/op	       988.3 ins/op	      48 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=100-4     	  117796	       237.5 ns/op	 863.24 MB/s	       238.5 cpu-ns/op	      3918 ins/op	     232 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=1000-4    	   17846	      1471 ns/op	1387.07 MB/s	      1476 cpu-ns/op	     28279 ins/op	    2072 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=10-4    	  160662	       148.1 ns/op	 567.11 MB/s	       155.1 cpu-ns/op	      2500 ins/op	     120 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=100-4   	   32796	       823.8 ns/op	 977.16 MB/s	       828.0 cpu-ns/op	         0.2712 ins/op	     920 B/op	       2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=1000-4  	    3716	      6483 ns/op	1240.23 MB/s	      6515 cpu-ns/op	         2.258 ins/op	    8216 B/op	       2 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=10-4      	  111243	       371.8 ns/op	  34.97 MB/s	       374.7 cpu-ns/op	         0 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=100-4     	   78844	       302.7 ns/op	 346.91 MB/s	       303.6 cpu-ns/op	      5523 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=1000-4    	   14967	      1587 ns/op	 655.96 MB/s	      1667 cpu-ns/op	         6.462 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=10-4      	   93697	       330.2 ns/op	  69.66 MB/s	       344.8 cpu-ns/op	      3201 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=100-4     	   55659	       430.0 ns/op	 476.71 MB/s	       431.9 cpu-ns/op	         0.1507 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=1000-4    	    7533	      3131 ns/op	 651.94 MB/s	      3288 cpu-ns/op	        12.69 ins/op	     809 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=10-4    	   95926	       390.3 ns/op	 110.17 MB/s	       408.4 cpu-ns/op	         0.08343 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=100-4   	   39694	       586.2 ns/op	 690.92 MB/s	       587.8 cpu-ns/op	         0 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=1000-4  	    4846	      4953 ns/op	 815.84 MB/s	      5190 cpu-ns/op	        40.91 ins/op	     810 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=10-4      	  110146	       381.2 ns/op	  34.10 MB/s	       392.4 cpu-ns/op	         0.02581 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=100-4     	   75144	       308.8 ns/op	 339.99 MB/s	       309.9 cpu-ns/op	         0 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=1000-4    	   15746	      1519 ns/op	 685.15 MB/s	      1594 cpu-ns/op	     34360 ins/op	     809 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=10-4      	   99782	       389.2 ns/op	  59.09 MB/s	       406.8 cpu-ns/op	         0.02849 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=100-4     	   54796	       438.5 ns/op	 467.49 MB/s	       440.6 cpu-ns/op	         0.1531 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=1000-4    	    7087	      3191 ns/op	 639.68 MB/s	      3356 cpu-ns/op	     72876 ins/op	     811 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=10-4    	   86910	       410.2 ns/op	 204.78 MB/s	       424.0 cpu-ns/op	         2.103 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=100-4   	   24560	       975.8 ns/op	 824.96 MB/s	       978.8 cpu-ns/op	         0 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=1000-4  	    2787	      8486 ns/op	 947.56 MB/s	      8881 cpu-ns/op	        57.41 ins/op	     817 B/op	       4 allocs/op
+BenchmarkArrayDecode_Float32/n=10-4       	  120871	       387.2 ns/op	 111.06 MB/s	       396.4 cpu-ns/op	         0 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Float32/n=100-4      	   78562	       300.7 ns/op	1346.68 MB/s	       302.2 cpu-ns/op	         0.1068 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Float32/n=1000-4     	   16597	      1441 ns/op	2804.14 MB/s	      1505 cpu-ns/op	     26132 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Float64/n=10-4       	  103358	       354.5 ns/op	 236.98 MB/s	       371.4 cpu-ns/op	         0.7712 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Float64/n=100-4      	   66136	       343.1 ns/op	2346.60 MB/s	       343.8 cpu-ns/op	      4813 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Float64/n=1000-4     	   12631	      1930 ns/op	4167.27 MB/s	      2023 cpu-ns/op	     28760 ins/op	     810 B/op	       4 allocs/op
+BenchmarkArrayDecode_Bool/n=10-4          	   94354	       372.8 ns/op	  34.87 MB/s	       387.2 cpu-ns/op	         0.05745 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Bool/n=100-4         	   64196	       367.4 ns/op	 285.78 MB/s	       369.3 cpu-ns/op	         0.1307 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_Bool/n=1000-4        	    9966	      2273 ns/op	 457.93 MB/s	      2391 cpu-ns/op	        11.96 ins/op	     808 B/op	       4 allocs/op
+BenchmarkArrayDecode_String/n=10-4        	   67884	       739.1 ns/op	 100.12 MB/s	       765.7 cpu-ns/op	         0 ins/op	    1832 B/op	       5 allocs/op
+BenchmarkArrayDecode_String/n=100-4       	   23364	      1027 ns/op	 774.40 MB/s	      1031 cpu-ns/op	         0.3591 ins/op	    1840 B/op	       6 allocs/op
+BenchmarkArrayDecode_String/n=1000-4      	    2599	      9119 ns/op	 979.35 MB/s	      9572 cpu-ns/op	        71.89 ins/op	    9140 B/op	      27 allocs/op
+BenchmarkEmbeddedValDecode-4              	  310204	        75.85 ns/op	        79.30 cpu-ns/op	      1326 ins/op	       6 B/op	       0 allocs/op
+BenchmarkEmbeddedPtrDecode-4              	  300294	        75.91 ns/op	        79.65 cpu-ns/op	         0.2255 ins/op	       6 B/op	       0 allocs/op
+BenchmarkEmbeddedValEncode-4              	  288918	        75.93 ns/op	        80.09 cpu-ns/op	         0.009840 ins/op	      16 B/op	       1 allocs/op
+BenchmarkEmbeddedPtrEncode-4              	  283644	        76.75 ns/op	        77.51 cpu-ns/op	      1226 ins/op	      16 B/op	       1 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/10-4         	   71532	       342.6 ns/op	       346.0 cpu-ns/op	         0 ins/op	      72 B/op	      12 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/100-4        	    8874	      2613 ns/op	      2626 cpu-ns/op	         0.9459 ins/op	     456 B/op	     102 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/1000-4       	     970	     24907 ns/op	     25109 cpu-ns/op	         0 ins/op	    4378 B/op	    1002 allocs/op
+BenchmarkEnumEncode/symbols=3/index=0-4            	  305952	        73.97 ns/op	        75.04 cpu-ns/op	         0 ins/op	      17 B/op	       2 allocs/op
+BenchmarkEnumEncode/symbols=3/index=2-4            	  314702	        73.77 ns/op	        73.97 cpu-ns/op	      1237 ins/op	      17 B/op	       2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=0-4          	  328582	        68.92 ns/op	        69.28 cpu-ns/op	         0.02555 ins/op	      17 B/op	       2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=99-4         	   84135	       282.0 ns/op	       283.2 cpu-ns/op	         0.09977 ins/op	      18 B/op	       2 allocs/op
+BenchmarkMapTextUnmarshalerDecode/10-4             	   16418	      1447 ns/op	      1482 cpu-ns/op	         0.1744 ins/op	     642 B/op	      36 allocs/op
+BenchmarkMapTextUnmarshalerDecode/100-4            	    1896	     11325 ns/op	     11353 cpu-ns/op	         0 ins/op	    4998 B/op	     306 allocs/op
+BenchmarkMapTextUnmarshalerDecode/1000-4           	     172	    146582 ns/op	    147562 cpu-ns/op	       173.4 ins/op	   99113 B/op	    3019 allocs/op
+BenchmarkMapTextMarshalerEncode/10-4               	   35583	       701.3 ns/op	       730.9 cpu-ns/op	         0 ins/op	     344 B/op	      14 allocs/op
+BenchmarkMapTextMarshalerEncode/100-4              	    5386	      4449 ns/op	      4461 cpu-ns/op	         0 ins/op	    1464 B/op	     104 allocs/op
+BenchmarkMapTextMarshalerEncode/1000-4             	     496	     46125 ns/op	     47198 cpu-ns/op	       234.4 ins/op	   14410 B/op	    1004 allocs/op
+BenchmarkMapTimeKeyEncode/10-4                     	   27690	       858.6 ns/op	       888.3 cpu-ns/op	         7.284 ins/op	     440 B/op	       4 allocs/op
+BenchmarkMapTimeKeyEncode/100-4                    	    4276	      5373 ns/op	      5389 cpu-ns/op	         0 ins/op	    2521 B/op	       4 allocs/op
+BenchmarkMapTimeKeyEncode/1000-4                   	     453	     52101 ns/op	     52463 cpu-ns/op	        57.89 ins/op	   25042 B/op	       4 allocs/op
+BenchmarkSuperheroDecode-4                         	  110805	       207.6 ns/op	       208.5 cpu-ns/op	         0.05292 ins/op	      47 B/op	       0 allocs/op
+BenchmarkSuperheroEncode-4                         	  131368	       198.4 ns/op	       205.5 cpu-ns/op	         1.562 ins/op	     112 B/op	       1 allocs/op
+BenchmarkPartialSuperheroDecode-4                  	  262225	        88.33 ns/op	        88.49 cpu-ns/op	         0 ins/op	       9 B/op	       0 allocs/op
+BenchmarkSuperheroGenericDecode-4                  	    7921	      2973 ns/op	      3110 cpu-ns/op	         0 ins/op	    2040 B/op	      60 allocs/op
+BenchmarkSuperheroReadNext-4                       	   22827	      1304 ns/op	      1308 cpu-ns/op	         0 ins/op	    1663 B/op	      28 allocs/op
+BenchmarkSuperheroGenericEncode-4                  	   78976	       304.0 ns/op	       304.7 cpu-ns/op	         0 ins/op	      80 B/op	       3 allocs/op
+BenchmarkSuperheroWriteFlush-4                     	  168742	       140.6 ns/op	       148.1 cpu-ns/op	         0 ins/op	       0 B/op	       0 allocs/op
+BenchmarkMapDecode/n=10-4                          	    7946	      3074 ns/op	      3208 cpu-ns/op	         0 ins/op	    2782 B/op	      56 allocs/op
+BenchmarkMapDecode/n=50-4                          	    1971	     10732 ns/op	     10768 cpu-ns/op	         0 ins/op	   11508 B/op	     218 allocs/op
+BenchmarkMapDecode/n=200-4                         	     476	     51322 ns/op	     51436 cpu-ns/op	         0 ins/op	   55937 B/op	     830 allocs/op
+BenchmarkMapGenericDecode/n=10-4                   	    2758	      8990 ns/op	      9385 cpu-ns/op	         0 ins/op	    7918 B/op	     176 allocs/op
+BenchmarkMapGenericDecode/n=50-4                   	     674	     36028 ns/op	     36096 cpu-ns/op	         0 ins/op	   34949 B/op	     778 allocs/op
+BenchmarkMapGenericDecode/n=200-4                  	     164	    148311 ns/op	    148653 cpu-ns/op	         0 ins/op	  153065 B/op	    3040 allocs/op
+BenchmarkDecodeSlabSize/128-4                      	    6824	      3696 ns/op	      3861 cpu-ns/op	         0 ins/op	    3201 B/op	      25 allocs/op
+BenchmarkDecodeSlabSize/512-4                      	    6926	      3121 ns/op	      3128 cpu-ns/op	         0 ins/op	    2696 B/op	       5 allocs/op
+BenchmarkDecodeSlabSize/1024-4                     	    6834	      3070 ns/op	      3084 cpu-ns/op	         0 ins/op	    2627 B/op	       2 allocs/op
+BenchmarkDecodeSlabSize/4096-4                     	    7720	      3170 ns/op	      3241 cpu-ns/op	         0 ins/op	    2619 B/op	       0 allocs/op
+BenchmarkEncodeWriteBufSize/128-4                  	   10468	      2280 ns/op	      2380 cpu-ns/op	         0 ins/op	       1 B/op	       0 allocs/op
+BenchmarkEncodeWriteBufSize/512-4                  	   10530	      2285 ns/op	      2326 cpu-ns/op	         0 ins/op	       1 B/op	       0 allocs/op
+BenchmarkEncodeWriteBufSize/1024-4                 	   10782	      2218 ns/op	      2228 cpu-ns/op	         0 ins/op	       1 B/op	       0 allocs/op
+BenchmarkEncodeWriteBufSize/4096-4                 	    9163	      2207 ns/op	      2218 cpu-ns/op	         0 ins/op	       0 B/op	       0 allocs/op
+BenchmarkDecodeReadBufSize/128-4                   	    4354	      5246 ns/op	      5265 cpu-ns/op	         0 ins/op	    4170 B/op	      28 allocs/op
+BenchmarkDecodeReadBufSize/512-4                   	    5894	      3827 ns/op	      3837 cpu-ns/op	         0 ins/op	    4009 B/op	      11 allocs/op
+BenchmarkDecodeReadBufSize/1024-4                  	    6382	      3615 ns/op	      3622 cpu-ns/op	         0 ins/op	    4425 B/op	       8 allocs/op
+BenchmarkDecodeReadBufSize/4096-4                  	    5239	      4286 ns/op	      4299 cpu-ns/op	         0 ins/op	    7465 B/op	       7 allocs/op
+BenchmarkNullableUnionPtrDecode-4                  	  397086	        57.69 ns/op	  34.67 MB/s	        57.92 cpu-ns/op	         0.02113 ins/op	       0 B/op	       0 allocs/op
+BenchmarkNullableUnionSliceDecode-4                	  338362	        70.22 ns/op	  99.68 MB/s	        73.45 cpu-ns/op	         1.011 ins/op	       5 B/op	       0 allocs/op
+BenchmarkSkipUnionRecordDecode-4                   	  230962	        90.72 ns/op	 187.39 MB/s	        97.11 cpu-ns/op	         0.01231 ins/op	       2 B/op	       0 allocs/op
+BenchmarkSkipRecursiveUnionDecode-4                	   85904	       264.5 ns/op	 128.57 MB/s	       269.5 cpu-ns/op	         0 ins/op	       2 B/op	       0 allocs/op
+BenchmarkRecursiveRecordDecode-4                   	    5802	      4209 ns/op	      4244 cpu-ns/op	         7.352 ins/op	    1600 B/op	     100 allocs/op
+BenchmarkRecursiveReadNext-4                       	     100	    384295 ns/op	    386258 cpu-ns/op	       109.2 ins/op	  738869 B/op	    4398 allocs/op
+BenchmarkLargeBlockDecode/long_array-4             	     100	    238715 ns/op	    250462 cpu-ns/op	         0 ins/op	  802847 B/op	       2 allocs/op
+BenchmarkLargeBlockDecode/record_array-4           	      15	   1387343 ns/op	   1396891 cpu-ns/op	       601.5 ins/op	 2400518 B/op	       5 allocs/op
+BenchmarkLargeBlockDecode/generic_array-4          	       5	   4318198 ns/op	   4538020 cpu-ns/op	     58745 ins/op	 2405894 B/op	  100006 allocs/op
+BenchmarkLargeBlockDecode/map-4                    	       3	   7734626 ns/op	   7761655 cpu-ns/op	      1719 ins/op	 4785501 B/op	  100746 allocs/op
+BenchmarkUnionConverterEncoderBuild/2-4            	    3253	      7235 ns/op	      7585 cpu-ns/op	       115.8 ins/op	    8634 B/op	     201 allocs/op
+BenchmarkUnionConverterEncoderBuild/32-4           	    3067	      8485 ns/op	      8530 cpu-ns/op	         2.736 ins/op	    8630 B/op	     201 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/ocf
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkDeflateEncode-4                     	     235	     95106 ns/op	     96424 cpu-ns/op	        22.35 ins/op	   12984 B/op	       2 allocs/op
+BenchmarkZstdEncodeDecodeLowEntropyLong-4    	    2222	      9523 ns/op	      9548 cpu-ns/op	         0 ins/op	   21461 B/op	       2 allocs/op
+BenchmarkZstdEncodeDecodeHighEntropyLong-4   	    2064	     10741 ns/op	     10787 cpu-ns/op	         0 ins/op	   33937 B/op	       3 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/soe
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkEncodeSmall-4          	  326809	        65.41 ns/op	        66.16 cpu-ns/op	         0.007729 ins/op	      16 B/op	       2 allocs/op
+BenchmarkEncodeRecord-4         	  269049	        79.61 ns/op	        79.89 cpu-ns/op	         0 ins/op	      24 B/op	       2 allocs/op
+BenchmarkAppendEncodeSmall-4    	  443542	        53.88 ns/op	        54.06 cpu-ns/op	         0 ins/op	       1 B/op	       1 allocs/op
+BenchmarkAppendEncodeRecord-4   	  330440	        71.06 ns/op	        71.30 cpu-ns/op	         0 ins/op	       8 B/op	       1 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/pkg/crc64
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkCrc64/64KB-4         	     174	    138011 ns/op	 474.86 MB/s	    139588 cpu-ns/op	    852069 ins/op	       0 B/op	       0 allocs/op
+BenchmarkCrc64/4KB-4          	    2817	      8523 ns/op	 480.57 MB/s	      8562 cpu-ns/op	     53313 ins/op	       0 B/op	       0 allocs/op
+BenchmarkCrc64/1KB-4          	   10000	      2110 ns/op	 485.35 MB/s	      2122 cpu-ns/op	         1.664 ins/op	       0 B/op	       0 allocs/op
+BenchmarkSum/BigEndian-4      	    2774	      8541 ns/op	 479.55 MB/s	      8569 cpu-ns/op	         0 ins/op	       0 B/op	       0 allocs/op
+BenchmarkSum/LittleEndian-4   	    2751	      8538 ns/op	 479.74 MB/s	      8667 cpu-ns/op	     53306 ins/op	       0 B/op	       0 allocs/op
+PASS
