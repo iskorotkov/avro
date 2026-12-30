@@ -279,12 +279,33 @@ func (c *SchemaCompatibility) Resolve(reader, writer Schema) (Schema, error) {
 		return nil, err
 	}
 
-	schema, _, err := c.resolve(reader, writer)
+	r := &resolver{SchemaCompatibility: c, records: map[recordPair]*RecordSchema{}}
+	schema, _, err := r.resolve(reader, writer)
 	return schema, err
 }
 
+type recordPair struct {
+	reader, writer *RecordSchema
+}
+
+// resolver holds the records of one Resolve call, so that each pair is resolved once, however often the schemas refer to it.
+type resolver struct {
+	*SchemaCompatibility
+
+	records map[recordPair]*RecordSchema
+	pairs   []recordPair
+}
+
+// forgetFrom drops the records added since there were n pairs, which may refer to one that failed to resolve.
+func (c *resolver) forgetFrom(n int) {
+	for _, pair := range c.pairs[n:] {
+		delete(c.records, pair)
+	}
+	c.pairs = c.pairs[:n]
+}
+
 // resolve requires the reader's schema to be already compatible with the writer's.
-func (c *SchemaCompatibility) resolve(reader, writer Schema) (schema Schema, resolved bool, err error) {
+func (c *resolver) resolve(reader, writer Schema) (schema Schema, resolved bool, err error) {
 	if reader.Type() == Ref {
 		reader = reader.(*RefSchema).Schema()
 	}
@@ -300,8 +321,10 @@ func (c *SchemaCompatibility) resolve(reader, writer Schema) (schema Schema, res
 				if err := c.compatible(schema, writer); err != nil {
 					continue
 				}
+				known := len(c.pairs)
 				sch, _, err := c.resolve(schema, writer)
 				if err != nil {
+					c.forgetFrom(known)
 					continue
 				}
 				return sch, true, nil
@@ -403,15 +426,28 @@ func (c *SchemaCompatibility) resolve(reader, writer Schema) (schema Schema, res
 	}
 
 	if writer.Type() == Record {
-		return c.resolveRecord(reader, writer)
+		return c.resolveRecord(reader.(*RecordSchema), writer.(*RecordSchema))
 	}
 
 	return nil, false, fmt.Errorf("failed to resolve composite schema for %s and %s", reader.Type(), writer.Type())
 }
 
-func (c *SchemaCompatibility) resolveRecord(reader, writer Schema) (Schema, bool, error) {
-	w := writer.(*RecordSchema)
-	r := reader.(*RecordSchema)
+func (c *resolver) resolveRecord(r, w *RecordSchema) (Schema, bool, error) {
+	pair := recordPair{reader: r, writer: w}
+	if record, ok := c.records[pair]; ok {
+		return NewRefSchema(record), record.writerFingerprint != nil, nil
+	}
+
+	// References from inside the record find it before its fields are known, so it counts as resolved until then.
+	record, err := NewRecordSchema(r.Name(), r.Namespace(), nil,
+		WithAliases(r.Aliases()),
+		withWriterFingerprint(w.Fingerprint()),
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	c.records[pair] = record
+	c.pairs = append(c.pairs, pair)
 
 	fields := make([]*Field, 0)
 	seen := make(map[string]struct{})
@@ -464,11 +500,11 @@ func (c *SchemaCompatibility) resolveRecord(reader, writer Schema) (Schema, bool
 		resolved = true
 	}
 
-	schema, err := NewRecordSchema(r.Name(), r.Namespace(), fields,
-		WithAliases(r.Aliases()),
-		withWriterFingerprintIfResolved(writer.Fingerprint(), resolved),
-	)
-	return schema, resolved, err
+	record.fields = fields
+	if !resolved {
+		record.writerFingerprint = nil
+	}
+	return record, resolved, nil
 }
 
 func isNative(typ Type) bool {
