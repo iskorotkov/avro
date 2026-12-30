@@ -11,6 +11,7 @@ cp "$P/layout.go.txt" "$O/src-l/aaa_layout.go"
 cp "$P/slow.go.txt" "$O/src-s/probe_slow.go"
 sed -i 's/^\tfor _, field := range \(d\|e\)\.fields {/&\n\t\tprobeSlow()/' "$O/src-s/codec_record.go"
 grep -c 'probeSlow()' "$O/src-s/codec_record.go"
+if [ -n "${VARIANTS:-}" ]; then for v in $VARIANTS; do build $v; done; exit; fi
 for v in a l s; do build $v "-overlay=$O/overlay/overlay.json"; done
 for p in r ocf soe pkg_crc64; do cp "$O/a-$p.test" "$O/b-$p.test"; done
 cp -r "$O/src-a" "$O/src-b"
