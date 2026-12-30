@@ -155,6 +155,7 @@ func (d *structDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	for _, field := range d.fields {
+		probeSlow()
 		// Skip case
 		if field.field == nil {
 			field.decoder.Decode(nil, r)
@@ -260,6 +261,7 @@ type structEncoder struct {
 
 func (e *structEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	for _, field := range e.fields {
+		probeSlow()
 		// Default case
 		if field.field == nil {
 			field.encoder.Encode(field.defaultPtr, w)
@@ -350,6 +352,7 @@ func (d *recordMapDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	for _, field := range d.fields {
+		probeSlow()
 		elemPtr := d.elemType.UnsafeNew()
 		field.decoder.Decode(elemPtr, r)
 		if r.Error != nil {
@@ -418,6 +421,7 @@ type recordMapEncoder struct {
 
 func (e *recordMapEncoder) Encode(ptr unsafe.Pointer, w *Writer) {
 	for _, field := range e.fields {
+		probeSlow()
 		// The first property of mapEncoderField is the name, so a pointer
 		// to field is a pointer to the name.
 		valPtr := e.mapType.UnsafeGetIndex(ptr, reflect2.PtrOf(field))
