@@ -1,0 +1,942 @@
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkArrayEncode_Int32_1B/n=10 6769 1673.4 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=100 4146 3262.2 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=1000 717 21880.9 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=10 6967 1724.3 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=100 3806 3920.7 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=1000 594 28407.7 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=10 5773 2049.5 instructions/op 72 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=100 2106 7029.1 instructions/op 440 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=1000 262 59514.0 instructions/op 4120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=10 6166 1689.4 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=100 4330 3271.8 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=1000 723 21881.8 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=10 6955 1729.8 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=100 3717 3921.8 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=1000 608 28348.2 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=10 5578 2490.4 instructions/op 120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=100 1446 11294.6 instructions/op 920 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=1000 171 101128.6 instructions/op 8216 B/op 2 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=10 3691 3091.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=100 2324 5570.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=1000 463 35234.6 instructions/op 836 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=10 3968 3211.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=100 1875 8511.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=1000 242 70942.5 instructions/op 861 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=10 3552 3463.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=100 1545 12107.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=1000 184 110998.8 instructions/op 878 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=10 3964 2934.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=100 2410 5542.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=1000 459 34454.9 instructions/op 864 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=10 3799 3356.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=100 1734 8741.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=1000 238 72953.0 instructions/op 917 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=10 3189 4287.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=100 1051 20656.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=1000 116 195462.9 instructions/op 1033 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=10 4512 2626.6 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=100 2724 4472.6 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=1000 487 26211.2 instructions/op 834 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=10 4182 2757.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=100 2404 4813.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=1000 454 28844.1 instructions/op 865 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=10 3762 2900.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=100 1971 6858.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=1000 294 48546.2 instructions/op 820 B/op 4 allocs/op
+BenchmarkArrayDecode_String/n=10 2592 4639.7 instructions/op 1832 B/op 5 allocs/op
+BenchmarkArrayDecode_String/n=100 684 20131.3 instructions/op 1842 B/op 6 allocs/op
+BenchmarkArrayDecode_String/n=1000 74 182248.6 instructions/op 9833 B/op 27 allocs/op
+BenchmarkUnionMapEncode/long 3398 2898.9 instructions/op 2 B/op 1 allocs/op
+BenchmarkUnionMapEncode/string 4410 2533.6 instructions/op 8 B/op 1 allocs/op
+BenchmarkTypeConvertersDecode/hit 19332 571.5 instructions/op 0 B/op 0 allocs/op
+BenchmarkTypeConvertersDecode/miss 27640 428.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkGenericDecodeWithConverter 2085 5054.4 instructions/op 415 B/op 8 allocs/op
+BenchmarkNullableUnionConverterDecode/ptr 3432 2775.1 instructions/op 24 B/op 3 allocs/op
+BenchmarkNullableUnionConverterDecode/slice 3834 2702.1 instructions/op 53 B/op 2 allocs/op
+BenchmarkEmbeddedValDecode 8305 1337.6 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedPtrDecode 8868 1345.6 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedValEncode 8587 1257.0 instructions/op 16 B/op 1 allocs/op
+BenchmarkEmbeddedPtrEncode 9114 1258.3 instructions/op 16 B/op 1 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/10 2066 5112.3 instructions/op 73 B/op 12 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/100 308 36833.5 instructions/op 456 B/op 102 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/1000 27 358151.3 instructions/op 4466 B/op 1002 allocs/op
+BenchmarkEnumEncode/symbols=3/index=0 8990 1197.2 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=3/index=2 8848 1255.4 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=0 7220 1144.4 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=99 1714 5413.2 instructions/op 19 B/op 2 allocs/op
+BenchmarkMapTextUnmarshalerDecode/10 523 19532.6 instructions/op 647 B/op 36 allocs/op
+BenchmarkMapTextUnmarshalerDecode/100 51 173329.0 instructions/op 4994 B/op 306 allocs/op
+BenchmarkMapTextUnmarshalerDecode/1000 5 2163942.8 instructions/op 99110 B/op 3020 allocs/op
+BenchmarkMapTextMarshalerEncode/10 1220 9299.2 instructions/op 344 B/op 14 allocs/op
+BenchmarkMapTextMarshalerEncode/100 174 69169.5 instructions/op 1464 B/op 104 allocs/op
+BenchmarkMapTextMarshalerEncode/1000 15 756425.3 instructions/op 15956 B/op 1004 allocs/op
+BenchmarkMapTimeKeyEncode/10 968 12051.0 instructions/op 441 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/100 147 94899.9 instructions/op 2571 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/1000 14 946636.4 instructions/op 32298 B/op 4 allocs/op
+BenchmarkSuperheroDecode 2954 3924.4 instructions/op 51 B/op 0 allocs/op
+BenchmarkSuperheroEncode 3804 3236.1 instructions/op 113 B/op 1 allocs/op
+BenchmarkPartialSuperheroDecode 7009 1714.5 instructions/op 10 B/op 0 allocs/op
+BenchmarkSuperheroGenericDecode 240 41689.9 instructions/op 2062 B/op 60 allocs/op
+BenchmarkSuperheroReadNext 670 15491.2 instructions/op 1664 B/op 28 allocs/op
+BenchmarkSuperheroGenericEncode 376 30050.0 instructions/op 112 B/op 1 allocs/op
+BenchmarkSuperheroWriteFlush 4729 2828.1 instructions/op 0 B/op 0 allocs/op
+BenchmarkMapDecode/n=10 262 41885.3 instructions/op 2804 B/op 56 allocs/op
+BenchmarkMapDecode/n=50 54 180660.0 instructions/op 11526 B/op 218 allocs/op
+BenchmarkMapDecode/n=200 13 816481.2 instructions/op 55872 B/op 830 allocs/op
+BenchmarkMapGenericDecode/n=10 85 124378.0 instructions/op 7950 B/op 176 allocs/op
+BenchmarkMapGenericDecode/n=50 19 569216.7 instructions/op 35002 B/op 778 allocs/op
+BenchmarkMapGenericDecode/n=200 4 2369453.5 instructions/op 152858 B/op 3040 allocs/op
+BenchmarkDecodeSlabSize/128 181 69831.7 instructions/op 3259 B/op 26 allocs/op
+BenchmarkDecodeSlabSize/512 208 65363.0 instructions/op 2745 B/op 6 allocs/op
+BenchmarkDecodeSlabSize/1024 213 65127.6 instructions/op 2678 B/op 3 allocs/op
+BenchmarkDecodeSlabSize/4096 207 64747.6 instructions/op 2682 B/op 1 allocs/op
+BenchmarkEncodeWriteBufSize/128 274 49608.3 instructions/op 68 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/512 300 49379.5 instructions/op 51 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/1024 298 49377.9 instructions/op 50 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/4096 304 49352.1 instructions/op 13 B/op 0 allocs/op
+BenchmarkDecodeReadBufSize/128 160 77187.9 instructions/op 4233 B/op 29 allocs/op
+BenchmarkDecodeReadBufSize/512 194 69512.8 instructions/op 4059 B/op 11 allocs/op
+BenchmarkDecodeReadBufSize/1024 196 68356.3 instructions/op 4475 B/op 8 allocs/op
+BenchmarkDecodeReadBufSize/4096 168 67830.2 instructions/op 7524 B/op 8 allocs/op
+BenchmarkNullableUnionPtrDecode 11554 991.6 instructions/op 0 B/op 0 allocs/op
+BenchmarkNullableUnionSliceDecode 8068 1132.8 instructions/op 5 B/op 0 allocs/op
+BenchmarkSkipUnionRecordDecode 6679 1637.9 instructions/op 2 B/op 0 allocs/op
+BenchmarkSkipRecursiveUnionDecode 1915 5194.4 instructions/op 3 B/op 0 allocs/op
+BenchmarkRecursiveRecordDecode 170 76039.7 instructions/op 1600 B/op 100 allocs/op
+BenchmarkRecursiveArrayDecode 50 243054.2 instructions/op 11710 B/op 123 allocs/op
+BenchmarkResolvedRecordDecode 6412 1881.7 instructions/op 3 B/op 0 allocs/op
+BenchmarkRecursiveReadNext 5 2520475.4 instructions/op 738864 B/op 4398 allocs/op
+BenchmarkLargeBlockDecode/long_array 6 2604098.3 instructions/op 802904 B/op 2 allocs/op
+BenchmarkLargeBlockDecode/record_array 1 28233719.0 instructions/op 2402936 B/op 52 allocs/op
+BenchmarkLargeBlockDecode/generic_array 1 83398771.0 instructions/op 2406400 B/op 100018 allocs/op
+BenchmarkLargeBlockDecode/map 1 85599808.0 instructions/op 4786904 B/op 100764 allocs/op
+BenchmarkUnionConverterEncoderBuild/2 129 83554.8 instructions/op 8262 B/op 202 allocs/op
+BenchmarkUnionConverterEncoderBuild/32 124 85455.1 instructions/op 8353 B/op 202 allocs/op
+BenchmarkUnionGenericDecode 675 16497.9 instructions/op 1283 B/op 24 allocs/op
+BenchmarkUnionGenericEncode 1046 10138.3 instructions/op 25 B/op 1 allocs/op
+BenchmarkUnionMapStructDecode 781 13563.4 instructions/op 916 B/op 19 allocs/op
+BenchmarkUnionResolvedStructDecode/registered 2647 3869.3 instructions/op 113 B/op 3 allocs/op
+BenchmarkUnionResolvedStructDecode/unregistered 732 12663.0 instructions/op 900 B/op 17 allocs/op
+BenchmarkCodecBuildDisableCaching 193 50050.7 instructions/op 3872 B/op 70 allocs/op
+BenchmarkSchemaParse 20 539540.1 instructions/op 40880 B/op 738 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2	23.166s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/ocf
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkDeflateEncode 7 1527045.9 instructions/op 125781 B/op 4 allocs/op
+BenchmarkZstdEncodeDecodeLowEntropyLong 123 104838.4 instructions/op 32248 B/op 2 allocs/op
+BenchmarkZstdEncodeDecodeHighEntropyLong 318 68117.0 instructions/op 36348 B/op 3 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/ocf	1.087s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/pkg/crc64
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkCrc64/64KB 55 852863.5 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/4KB 889 53363.3 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/1KB 3495 13389.4 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/BigEndian 872 53354.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/LittleEndian 885 53352.2 instructions/op 0 B/op 0 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/pkg/crc64	1.268s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/soe
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkEncodeSmall 8808 1030.1 instructions/op 16 B/op 2 allocs/op
+BenchmarkEncodeRecord 7742 1302.7 instructions/op 24 B/op 2 allocs/op
+BenchmarkAppendEncodeSmall 12465 862.2 instructions/op 1 B/op 1 allocs/op
+BenchmarkAppendEncodeRecord 8678 1105.3 instructions/op 8 B/op 1 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/soe	1.653s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkArrayEncode_Int32_1B/n=10 6566 1660.8 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=100 4216 3276.0 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=1000 744 21870.8 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=10 6715 1727.2 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=100 3771 3916.3 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=1000 609 28285.7 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=10 5943 2063.0 instructions/op 72 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=100 2086 7042.4 instructions/op 440 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=1000 265 59336.4 instructions/op 4120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=10 7123 1680.7 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=100 4269 3264.9 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=1000 724 21893.8 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=10 6270 1727.9 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=100 3760 3921.7 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=1000 598 28394.7 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=10 5864 2480.3 instructions/op 120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=100 1402 11245.0 instructions/op 920 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=1000 170 101039.8 instructions/op 8216 B/op 2 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=10 3049 3140.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=100 2331 5555.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=1000 460 35085.7 instructions/op 836 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=10 3888 3169.6 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=100 1761 8519.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=1000 256 71087.0 instructions/op 858 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=10 3250 3454.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=100 1491 12089.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=1000 153 111068.6 instructions/op 892 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=10 3882 2957.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=100 2313 5533.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=1000 444 34662.2 instructions/op 866 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=10 3784 3338.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=100 1750 8678.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=1000 234 73376.2 instructions/op 919 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=10 3130 4283.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=100 1002 20649.4 instructions/op 809 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=1000 115 196317.9 instructions/op 1035 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=10 4395 2666.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=100 2740 4486.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=1000 505 26262.1 instructions/op 833 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=10 4296 2750.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=100 2368 4827.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=1000 433 29064.3 instructions/op 868 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=10 3805 2892.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=100 1947 6765.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=1000 285 48872.9 instructions/op 820 B/op 4 allocs/op
+BenchmarkArrayDecode_String/n=10 2588 4598.6 instructions/op 1832 B/op 5 allocs/op
+BenchmarkArrayDecode_String/n=100 700 20022.0 instructions/op 1842 B/op 6 allocs/op
+BenchmarkArrayDecode_String/n=1000 76 182560.5 instructions/op 9814 B/op 27 allocs/op
+BenchmarkUnionMapEncode/long 3166 3341.2 instructions/op 2 B/op 1 allocs/op
+BenchmarkUnionMapEncode/string 4024 2806.2 instructions/op 8 B/op 1 allocs/op
+BenchmarkTypeConvertersDecode/hit 19233 575.5 instructions/op 0 B/op 0 allocs/op
+BenchmarkTypeConvertersDecode/miss 26991 428.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkGenericDecodeWithConverter 2024 5083.2 instructions/op 414 B/op 8 allocs/op
+BenchmarkNullableUnionConverterDecode/ptr 3439 2788.4 instructions/op 24 B/op 3 allocs/op
+BenchmarkNullableUnionConverterDecode/slice 3996 2699.1 instructions/op 53 B/op 2 allocs/op
+BenchmarkEmbeddedValDecode 8755 1335.8 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedPtrDecode 8794 1345.6 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedValEncode 8281 1230.8 instructions/op 16 B/op 1 allocs/op
+BenchmarkEmbeddedPtrEncode 9338 1257.6 instructions/op 16 B/op 1 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/10 1725 5087.9 instructions/op 73 B/op 12 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/100 300 36892.3 instructions/op 456 B/op 102 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/1000 27 358389.2 instructions/op 4466 B/op 1002 allocs/op
+BenchmarkEnumEncode/symbols=3/index=0 8949 1208.3 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=3/index=2 9118 1215.3 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=0 8500 1144.7 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=99 1683 5412.6 instructions/op 19 B/op 2 allocs/op
+BenchmarkMapTextUnmarshalerDecode/10 488 19829.4 instructions/op 645 B/op 36 allocs/op
+BenchmarkMapTextUnmarshalerDecode/100 60 173961.1 instructions/op 5002 B/op 306 allocs/op
+BenchmarkMapTextUnmarshalerDecode/1000 5 2082418.0 instructions/op 99315 B/op 3020 allocs/op
+BenchmarkMapTextMarshalerEncode/10 1094 9369.2 instructions/op 344 B/op 14 allocs/op
+BenchmarkMapTextMarshalerEncode/100 169 69399.7 instructions/op 1464 B/op 104 allocs/op
+BenchmarkMapTextMarshalerEncode/1000 14 756111.6 instructions/op 16070 B/op 1004 allocs/op
+BenchmarkMapTimeKeyEncode/10 996 11840.6 instructions/op 441 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/100 146 94654.0 instructions/op 2571 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/1000 13 945486.7 instructions/op 32876 B/op 4 allocs/op
+BenchmarkSuperheroDecode 2974 3923.0 instructions/op 51 B/op 0 allocs/op
+BenchmarkSuperheroEncode 3770 3269.5 instructions/op 113 B/op 1 allocs/op
+BenchmarkPartialSuperheroDecode 7334 1714.5 instructions/op 10 B/op 0 allocs/op
+BenchmarkSuperheroGenericDecode 244 41234.1 instructions/op 2065 B/op 60 allocs/op
+BenchmarkSuperheroReadNext 718 15712.8 instructions/op 1665 B/op 28 allocs/op
+BenchmarkSuperheroGenericEncode 346 30643.2 instructions/op 112 B/op 1 allocs/op
+BenchmarkSuperheroWriteFlush 4698 2852.5 instructions/op 0 B/op 0 allocs/op
+BenchmarkMapDecode/n=10 266 41599.8 instructions/op 2805 B/op 56 allocs/op
+BenchmarkMapDecode/n=50 64 181778.0 instructions/op 11514 B/op 218 allocs/op
+BenchmarkMapDecode/n=200 13 810862.1 instructions/op 55950 B/op 830 allocs/op
+BenchmarkMapGenericDecode/n=10 86 127081.8 instructions/op 7956 B/op 176 allocs/op
+BenchmarkMapGenericDecode/n=50 18 579486.3 instructions/op 34952 B/op 778 allocs/op
+BenchmarkMapGenericDecode/n=200 5 2348901.6 instructions/op 153056 B/op 3040 allocs/op
+BenchmarkDecodeSlabSize/128 180 70134.5 instructions/op 3260 B/op 26 allocs/op
+BenchmarkDecodeSlabSize/512 196 65577.6 instructions/op 2749 B/op 6 allocs/op
+BenchmarkDecodeSlabSize/1024 198 65138.2 instructions/op 2680 B/op 3 allocs/op
+BenchmarkDecodeSlabSize/4096 200 64459.0 instructions/op 2673 B/op 1 allocs/op
+BenchmarkEncodeWriteBufSize/128 265 49813.1 instructions/op 70 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/512 280 49456.0 instructions/op 55 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/1024 289 49587.8 instructions/op 52 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/4096 285 49434.0 instructions/op 14 B/op 0 allocs/op
+BenchmarkDecodeReadBufSize/128 159 77557.8 instructions/op 4233 B/op 29 allocs/op
+BenchmarkDecodeReadBufSize/512 190 69544.1 instructions/op 4061 B/op 11 allocs/op
+BenchmarkDecodeReadBufSize/1024 193 68421.4 instructions/op 4476 B/op 8 allocs/op
+BenchmarkDecodeReadBufSize/4096 194 67885.5 instructions/op 7515 B/op 7 allocs/op
+BenchmarkNullableUnionPtrDecode 11667 991.7 instructions/op 0 B/op 0 allocs/op
+BenchmarkNullableUnionSliceDecode 10491 1108.9 instructions/op 5 B/op 0 allocs/op
+BenchmarkSkipUnionRecordDecode 6756 1613.9 instructions/op 2 B/op 0 allocs/op
+BenchmarkSkipRecursiveUnionDecode 2242 5220.6 instructions/op 2 B/op 0 allocs/op
+BenchmarkRecursiveRecordDecode 165 75041.0 instructions/op 1600 B/op 100 allocs/op
+BenchmarkRecursiveArrayDecode 50 242570.6 instructions/op 11700 B/op 123 allocs/op
+BenchmarkResolvedRecordDecode 6484 1882.0 instructions/op 3 B/op 0 allocs/op
+BenchmarkRecursiveReadNext 5 2508880.6 instructions/op 738918 B/op 4398 allocs/op
+BenchmarkLargeBlockDecode/long_array 6 2581243.0 instructions/op 802904 B/op 2 allocs/op
+BenchmarkLargeBlockDecode/record_array 1 28225853.0 instructions/op 2403096 B/op 53 allocs/op
+BenchmarkLargeBlockDecode/generic_array 1 83315616.0 instructions/op 2406560 B/op 100019 allocs/op
+BenchmarkLargeBlockDecode/map 1 85677805.0 instructions/op 4786744 B/op 100763 allocs/op
+BenchmarkUnionConverterEncoderBuild/2 126 85971.8 instructions/op 8248 B/op 202 allocs/op
+BenchmarkUnionConverterEncoderBuild/32 124 84582.9 instructions/op 8361 B/op 202 allocs/op
+BenchmarkUnionGenericDecode 643 16651.8 instructions/op 1284 B/op 24 allocs/op
+BenchmarkUnionGenericEncode 1089 10133.0 instructions/op 25 B/op 1 allocs/op
+BenchmarkUnionMapStructDecode 811 13462.7 instructions/op 916 B/op 19 allocs/op
+BenchmarkUnionResolvedStructDecode/registered 2760 3859.2 instructions/op 113 B/op 3 allocs/op
+BenchmarkUnionResolvedStructDecode/unregistered 756 12486.1 instructions/op 900 B/op 17 allocs/op
+BenchmarkCodecBuildDisableCaching 224 50342.8 instructions/op 3870 B/op 70 allocs/op
+BenchmarkSchemaParse 20 530368.2 instructions/op 40888 B/op 738 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2	23.128s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/ocf
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkDeflateEncode 7 1502686.7 instructions/op 125781 B/op 4 allocs/op
+BenchmarkZstdEncodeDecodeLowEntropyLong 126 105273.4 instructions/op 31931 B/op 2 allocs/op
+BenchmarkZstdEncodeDecodeHighEntropyLong 363 66963.1 instructions/op 35714 B/op 3 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/ocf	1.107s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/pkg/crc64
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkCrc64/64KB 55 853131.0 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/4KB 930 53358.0 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/1KB 3554 13393.0 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/BigEndian 868 53356.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/LittleEndian 882 53358.2 instructions/op 0 B/op 0 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/pkg/crc64	1.269s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/soe
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkEncodeSmall 9078 1030.8 instructions/op 16 B/op 2 allocs/op
+BenchmarkEncodeRecord 8258 1286.2 instructions/op 24 B/op 2 allocs/op
+BenchmarkAppendEncodeSmall 12050 863.1 instructions/op 1 B/op 1 allocs/op
+BenchmarkAppendEncodeRecord 9974 1107.2 instructions/op 8 B/op 1 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/soe	1.785s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkArrayEncode_Int32_1B/n=10 5984 1666.2 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=100 4340 3278.8 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=1000 754 21849.1 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=10 6910 1725.2 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=100 3763 3919.5 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=1000 607 28342.1 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=10 6066 2068.7 instructions/op 72 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=100 2071 7033.1 instructions/op 440 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=1000 267 59374.6 instructions/op 4120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=10 6062 1707.6 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=100 4291 3269.2 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=1000 730 21888.6 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=10 7010 1722.8 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=100 3804 3924.8 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=1000 609 28462.9 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=10 5175 2496.3 instructions/op 120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=100 1431 11244.0 instructions/op 920 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=1000 169 101193.7 instructions/op 8216 B/op 2 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=10 2865 3126.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=100 2305 5497.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=1000 445 35193.7 instructions/op 837 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=10 3826 3181.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=100 1803 8554.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=1000 248 71080.5 instructions/op 860 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=10 3320 3474.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=100 1512 12104.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=1000 183 111705.5 instructions/op 878 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=10 3754 2909.6 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=100 2288 5514.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=1000 456 34612.2 instructions/op 865 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=10 3622 3351.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=100 1764 8723.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=1000 236 73475.0 instructions/op 918 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=10 2992 4278.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=100 1018 20605.3 instructions/op 809 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=1000 114 196642.1 instructions/op 1037 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=10 4124 2643.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=100 2756 4488.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=1000 474 26291.2 instructions/op 835 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=10 3961 2741.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=100 2294 4849.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=1000 439 29018.2 instructions/op 867 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=10 3542 2892.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=100 1869 6791.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=1000 282 49011.9 instructions/op 820 B/op 4 allocs/op
+BenchmarkArrayDecode_String/n=10 2458 4671.1 instructions/op 1832 B/op 5 allocs/op
+BenchmarkArrayDecode_String/n=100 670 20022.9 instructions/op 1842 B/op 6 allocs/op
+BenchmarkArrayDecode_String/n=1000 68 182964.1 instructions/op 9896 B/op 27 allocs/op
+BenchmarkUnionMapEncode/long 3326 3026.2 instructions/op 2 B/op 1 allocs/op
+BenchmarkUnionMapEncode/string 3928 2729.5 instructions/op 8 B/op 1 allocs/op
+BenchmarkTypeConvertersDecode/hit 19689 569.7 instructions/op 0 B/op 0 allocs/op
+BenchmarkTypeConvertersDecode/miss 26950 428.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkGenericDecodeWithConverter 1950 5160.1 instructions/op 414 B/op 8 allocs/op
+BenchmarkNullableUnionConverterDecode/ptr 2829 2786.6 instructions/op 24 B/op 3 allocs/op
+BenchmarkNullableUnionConverterDecode/slice 3886 2702.4 instructions/op 53 B/op 2 allocs/op
+BenchmarkEmbeddedValDecode 8856 1334.0 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedPtrDecode 9042 1343.3 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedValEncode 8991 1229.4 instructions/op 16 B/op 1 allocs/op
+BenchmarkEmbeddedPtrEncode 9674 1231.6 instructions/op 16 B/op 1 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/10 2121 5116.8 instructions/op 73 B/op 12 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/100 306 36866.7 instructions/op 456 B/op 102 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/1000 27 357850.9 instructions/op 4466 B/op 1002 allocs/op
+BenchmarkEnumEncode/symbols=3/index=0 9722 1133.7 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=3/index=2 9487 1203.8 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=0 8662 1158.5 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=99 1738 5406.9 instructions/op 19 B/op 2 allocs/op
+BenchmarkMapTextUnmarshalerDecode/10 480 19783.3 instructions/op 646 B/op 36 allocs/op
+BenchmarkMapTextUnmarshalerDecode/100 60 173668.8 instructions/op 5000 B/op 306 allocs/op
+BenchmarkMapTextUnmarshalerDecode/1000 5 2171378.4 instructions/op 99110 B/op 3020 allocs/op
+BenchmarkMapTextMarshalerEncode/10 1134 9329.0 instructions/op 344 B/op 14 allocs/op
+BenchmarkMapTextMarshalerEncode/100 172 69166.8 instructions/op 1464 B/op 104 allocs/op
+BenchmarkMapTextMarshalerEncode/1000 14 755626.6 instructions/op 16070 B/op 1004 allocs/op
+BenchmarkMapTimeKeyEncode/10 993 12003.0 instructions/op 441 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/100 146 94508.4 instructions/op 2571 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/1000 13 945002.2 instructions/op 32876 B/op 4 allocs/op
+BenchmarkSuperheroDecode 2953 3923.9 instructions/op 51 B/op 0 allocs/op
+BenchmarkSuperheroEncode 3840 3233.4 instructions/op 113 B/op 1 allocs/op
+BenchmarkPartialSuperheroDecode 7134 1738.5 instructions/op 10 B/op 0 allocs/op
+BenchmarkSuperheroGenericDecode 237 40636.8 instructions/op 2061 B/op 60 allocs/op
+BenchmarkSuperheroReadNext 682 15555.2 instructions/op 1664 B/op 28 allocs/op
+BenchmarkSuperheroGenericEncode 369 30178.9 instructions/op 113 B/op 1 allocs/op
+BenchmarkSuperheroWriteFlush 4740 2825.8 instructions/op 0 B/op 0 allocs/op
+BenchmarkMapDecode/n=10 264 42487.3 instructions/op 2804 B/op 56 allocs/op
+BenchmarkMapDecode/n=50 64 180161.8 instructions/op 11514 B/op 218 allocs/op
+BenchmarkMapDecode/n=200 13 813434.2 instructions/op 55950 B/op 830 allocs/op
+BenchmarkMapGenericDecode/n=10 85 126870.2 instructions/op 7950 B/op 176 allocs/op
+BenchmarkMapGenericDecode/n=50 18 574031.4 instructions/op 35009 B/op 778 allocs/op
+BenchmarkMapGenericDecode/n=200 4 2347188.0 instructions/op 152858 B/op 3040 allocs/op
+BenchmarkDecodeSlabSize/128 183 70388.0 instructions/op 3259 B/op 26 allocs/op
+BenchmarkDecodeSlabSize/512 202 65692.5 instructions/op 2748 B/op 6 allocs/op
+BenchmarkDecodeSlabSize/1024 206 64994.8 instructions/op 2680 B/op 3 allocs/op
+BenchmarkDecodeSlabSize/4096 200 64759.9 instructions/op 2673 B/op 1 allocs/op
+BenchmarkEncodeWriteBufSize/128 277 49780.2 instructions/op 67 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/512 283 49443.1 instructions/op 55 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/1024 286 49431.5 instructions/op 52 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/4096 286 49451.2 instructions/op 14 B/op 0 allocs/op
+BenchmarkDecodeReadBufSize/128 159 77642.2 instructions/op 4233 B/op 29 allocs/op
+BenchmarkDecodeReadBufSize/512 184 69844.7 instructions/op 4062 B/op 11 allocs/op
+BenchmarkDecodeReadBufSize/1024 188 68013.0 instructions/op 4477 B/op 8 allocs/op
+BenchmarkDecodeReadBufSize/4096 186 67860.6 instructions/op 7518 B/op 7 allocs/op
+BenchmarkNullableUnionPtrDecode 11654 967.2 instructions/op 0 B/op 0 allocs/op
+BenchmarkNullableUnionSliceDecode 9910 1155.0 instructions/op 5 B/op 0 allocs/op
+BenchmarkSkipUnionRecordDecode 6164 1638.8 instructions/op 2 B/op 0 allocs/op
+BenchmarkSkipRecursiveUnionDecode 2222 5214.6 instructions/op 2 B/op 0 allocs/op
+BenchmarkRecursiveRecordDecode 166 75341.5 instructions/op 1600 B/op 100 allocs/op
+BenchmarkRecursiveArrayDecode 50 242489.4 instructions/op 11700 B/op 123 allocs/op
+BenchmarkResolvedRecordDecode 6129 1930.4 instructions/op 4 B/op 0 allocs/op
+BenchmarkRecursiveReadNext 5 2512092.0 instructions/op 738864 B/op 4398 allocs/op
+BenchmarkLargeBlockDecode/long_array 6 2602179.3 instructions/op 802904 B/op 2 allocs/op
+BenchmarkLargeBlockDecode/record_array 1 28229504.0 instructions/op 2402936 B/op 52 allocs/op
+BenchmarkLargeBlockDecode/generic_array 1 83351549.0 instructions/op 2406400 B/op 100018 allocs/op
+BenchmarkLargeBlockDecode/map 1 85698740.0 instructions/op 4786584 B/op 100762 allocs/op
+BenchmarkUnionConverterEncoderBuild/2 128 85970.2 instructions/op 8220 B/op 201 allocs/op
+BenchmarkUnionConverterEncoderBuild/32 117 85305.6 instructions/op 8354 B/op 202 allocs/op
+BenchmarkUnionGenericDecode 620 16620.0 instructions/op 1284 B/op 24 allocs/op
+BenchmarkUnionGenericEncode 1018 10153.1 instructions/op 25 B/op 1 allocs/op
+BenchmarkUnionMapStructDecode 802 13353.6 instructions/op 916 B/op 19 allocs/op
+BenchmarkUnionResolvedStructDecode/registered 2610 3844.0 instructions/op 113 B/op 3 allocs/op
+BenchmarkUnionResolvedStructDecode/unregistered 897 12328.6 instructions/op 899 B/op 17 allocs/op
+BenchmarkCodecBuildDisableCaching 218 50326.5 instructions/op 3870 B/op 70 allocs/op
+BenchmarkSchemaParse 21 542006.1 instructions/op 40894 B/op 738 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2	23.693s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/ocf
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkDeflateEncode 7 1517477.9 instructions/op 125781 B/op 4 allocs/op
+BenchmarkZstdEncodeDecodeLowEntropyLong 130 102343.8 instructions/op 31532 B/op 2 allocs/op
+BenchmarkZstdEncodeDecodeHighEntropyLong 295 67976.5 instructions/op 36747 B/op 3 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/ocf	1.088s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/pkg/crc64
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkCrc64/64KB 54 853139.0 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/4KB 880 53364.8 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/1KB 3543 13389.2 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/BigEndian 872 53358.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/LittleEndian 951 53358.3 instructions/op 0 B/op 0 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/pkg/crc64	1.270s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/soe
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkEncodeSmall 9234 1030.5 instructions/op 16 B/op 2 allocs/op
+BenchmarkEncodeRecord 8370 1288.1 instructions/op 24 B/op 2 allocs/op
+BenchmarkAppendEncodeSmall 12385 863.4 instructions/op 1 B/op 1 allocs/op
+BenchmarkAppendEncodeRecord 8564 1105.7 instructions/op 8 B/op 1 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/soe	1.668s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkArrayEncode_Int32_1B/n=10 6900 1678.1 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=100 4417 3288.3 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=1000 728 21873.1 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=10 6942 1750.6 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=100 3997 3934.2 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=1000 631 28470.0 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=10 6188 2078.6 instructions/op 72 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=100 2122 7059.4 instructions/op 440 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=1000 264 59391.5 instructions/op 4120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=10 6093 1712.0 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=100 4381 3262.3 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=1000 753 21847.2 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=10 7246 1722.7 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=100 3944 3925.8 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=1000 615 28353.0 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=10 5020 2501.9 instructions/op 120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=100 1476 11229.6 instructions/op 920 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=1000 170 100929.2 instructions/op 8216 B/op 2 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=10 3507 3049.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=100 2395 5523.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=1000 439 35203.9 instructions/op 837 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=10 3223 3181.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=100 1891 8531.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=1000 262 70961.9 instructions/op 857 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=10 3567 3437.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=100 1641 12087.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=1000 182 111233.2 instructions/op 879 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=10 3894 2929.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=100 2403 5514.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=1000 469 34640.4 instructions/op 863 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=10 3730 3338.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=100 1830 8680.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=1000 234 73346.4 instructions/op 919 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=10 3147 4292.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=100 1056 20577.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=1000 116 195641.2 instructions/op 1033 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=10 4140 2676.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=100 2800 4522.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=1000 506 26335.5 instructions/op 833 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=10 4122 2723.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=100 2446 4826.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=1000 475 28781.2 instructions/op 863 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=10 3696 2909.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=100 1986 6784.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=1000 296 48629.8 instructions/op 820 B/op 4 allocs/op
+BenchmarkArrayDecode_String/n=10 2472 4712.2 instructions/op 1832 B/op 5 allocs/op
+BenchmarkArrayDecode_String/n=100 681 20282.3 instructions/op 1842 B/op 6 allocs/op
+BenchmarkArrayDecode_String/n=1000 75 182256.3 instructions/op 9824 B/op 27 allocs/op
+BenchmarkUnionMapEncode/long 3188 3045.7 instructions/op 2 B/op 1 allocs/op
+BenchmarkUnionMapEncode/string 4438 2597.7 instructions/op 8 B/op 1 allocs/op
+BenchmarkTypeConvertersDecode/hit 19130 573.8 instructions/op 0 B/op 0 allocs/op
+BenchmarkTypeConvertersDecode/miss 28188 428.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkGenericDecodeWithConverter 1958 5045.8 instructions/op 414 B/op 8 allocs/op
+BenchmarkNullableUnionConverterDecode/ptr 3339 2776.6 instructions/op 24 B/op 3 allocs/op
+BenchmarkNullableUnionConverterDecode/slice 3878 2700.0 instructions/op 53 B/op 2 allocs/op
+BenchmarkEmbeddedValDecode 7334 1342.3 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedPtrDecode 8758 1346.3 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedValEncode 8410 1230.4 instructions/op 16 B/op 1 allocs/op
+BenchmarkEmbeddedPtrEncode 9411 1259.8 instructions/op 16 B/op 1 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/10 1792 5059.6 instructions/op 73 B/op 12 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/100 301 36879.1 instructions/op 456 B/op 102 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/1000 27 358279.0 instructions/op 4466 B/op 1002 allocs/op
+BenchmarkEnumEncode/symbols=3/index=0 9025 1254.2 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=3/index=2 8684 1284.9 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=0 8600 1160.2 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=99 1705 5417.0 instructions/op 19 B/op 2 allocs/op
+BenchmarkMapTextUnmarshalerDecode/10 495 19697.6 instructions/op 645 B/op 36 allocs/op
+BenchmarkMapTextUnmarshalerDecode/100 57 176417.7 instructions/op 5008 B/op 306 allocs/op
+BenchmarkMapTextUnmarshalerDecode/1000 5 2170053.2 instructions/op 99110 B/op 3020 allocs/op
+BenchmarkMapTextMarshalerEncode/10 1075 9446.6 instructions/op 344 B/op 14 allocs/op
+BenchmarkMapTextMarshalerEncode/100 171 69080.5 instructions/op 1464 B/op 104 allocs/op
+BenchmarkMapTextMarshalerEncode/1000 14 756201.4 instructions/op 16070 B/op 1004 allocs/op
+BenchmarkMapTimeKeyEncode/10 1003 11903.6 instructions/op 441 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/100 146 94730.9 instructions/op 2571 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/1000 13 944303.2 instructions/op 32876 B/op 4 allocs/op
+BenchmarkSuperheroDecode 2644 3930.1 instructions/op 51 B/op 0 allocs/op
+BenchmarkSuperheroEncode 3846 3229.0 instructions/op 113 B/op 1 allocs/op
+BenchmarkPartialSuperheroDecode 7104 1737.9 instructions/op 10 B/op 0 allocs/op
+BenchmarkSuperheroGenericDecode 226 41088.4 instructions/op 2065 B/op 60 allocs/op
+BenchmarkSuperheroReadNext 704 15362.6 instructions/op 1664 B/op 28 allocs/op
+BenchmarkSuperheroGenericEncode 373 30053.1 instructions/op 112 B/op 1 allocs/op
+BenchmarkSuperheroWriteFlush 4052 2818.4 instructions/op 0 B/op 0 allocs/op
+BenchmarkMapDecode/n=10 270 41634.2 instructions/op 2806 B/op 56 allocs/op
+BenchmarkMapDecode/n=50 66 179606.0 instructions/op 11512 B/op 218 allocs/op
+BenchmarkMapDecode/n=200 13 805727.0 instructions/op 55872 B/op 830 allocs/op
+BenchmarkMapGenericDecode/n=10 87 126742.7 instructions/op 7951 B/op 176 allocs/op
+BenchmarkMapGenericDecode/n=50 19 576595.2 instructions/op 34949 B/op 778 allocs/op
+BenchmarkMapGenericDecode/n=200 5 2362232.8 instructions/op 153260 B/op 3040 allocs/op
+BenchmarkDecodeSlabSize/128 184 70049.5 instructions/op 3258 B/op 26 allocs/op
+BenchmarkDecodeSlabSize/512 195 65616.0 instructions/op 2750 B/op 6 allocs/op
+BenchmarkDecodeSlabSize/1024 199 65084.0 instructions/op 2681 B/op 3 allocs/op
+BenchmarkDecodeSlabSize/4096 204 64768.9 instructions/op 2681 B/op 1 allocs/op
+BenchmarkEncodeWriteBufSize/128 243 49835.0 instructions/op 76 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/512 296 49432.8 instructions/op 52 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/1024 295 49396.5 instructions/op 51 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/4096 304 49357.1 instructions/op 13 B/op 0 allocs/op
+BenchmarkDecodeReadBufSize/128 160 77687.8 instructions/op 4233 B/op 29 allocs/op
+BenchmarkDecodeReadBufSize/512 188 69844.0 instructions/op 4061 B/op 11 allocs/op
+BenchmarkDecodeReadBufSize/1024 190 68268.4 instructions/op 4477 B/op 8 allocs/op
+BenchmarkDecodeReadBufSize/4096 194 67845.5 instructions/op 7515 B/op 7 allocs/op
+BenchmarkNullableUnionPtrDecode 11461 991.4 instructions/op 0 B/op 0 allocs/op
+BenchmarkNullableUnionSliceDecode 10179 1130.6 instructions/op 5 B/op 0 allocs/op
+BenchmarkSkipUnionRecordDecode 6696 1637.8 instructions/op 2 B/op 0 allocs/op
+BenchmarkSkipRecursiveUnionDecode 1938 5197.2 instructions/op 3 B/op 0 allocs/op
+BenchmarkRecursiveRecordDecode 166 75364.7 instructions/op 1600 B/op 100 allocs/op
+BenchmarkRecursiveArrayDecode 50 244490.1 instructions/op 11704 B/op 123 allocs/op
+BenchmarkResolvedRecordDecode 5607 1882.9 instructions/op 4 B/op 0 allocs/op
+BenchmarkRecursiveReadNext 5 2535687.6 instructions/op 738864 B/op 4398 allocs/op
+BenchmarkLargeBlockDecode/long_array 6 2598430.5 instructions/op 802904 B/op 2 allocs/op
+BenchmarkLargeBlockDecode/record_array 1 28205511.0 instructions/op 2402936 B/op 52 allocs/op
+BenchmarkLargeBlockDecode/generic_array 1 83312278.0 instructions/op 2406400 B/op 100018 allocs/op
+BenchmarkLargeBlockDecode/map 1 85702507.0 instructions/op 4786744 B/op 100763 allocs/op
+BenchmarkUnionConverterEncoderBuild/2 127 85988.6 instructions/op 8224 B/op 201 allocs/op
+BenchmarkUnionConverterEncoderBuild/32 124 85258.3 instructions/op 8386 B/op 202 allocs/op
+BenchmarkUnionGenericDecode 631 16827.2 instructions/op 1284 B/op 24 allocs/op
+BenchmarkUnionGenericEncode 1035 10216.2 instructions/op 25 B/op 1 allocs/op
+BenchmarkUnionMapStructDecode 798 13494.1 instructions/op 916 B/op 19 allocs/op
+BenchmarkUnionResolvedStructDecode/registered 2577 3900.9 instructions/op 113 B/op 3 allocs/op
+BenchmarkUnionResolvedStructDecode/unregistered 783 12558.0 instructions/op 899 B/op 17 allocs/op
+BenchmarkCodecBuildDisableCaching 206 51156.0 instructions/op 3871 B/op 70 allocs/op
+BenchmarkSchemaParse 22 542447.8 instructions/op 40879 B/op 738 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2	23.274s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/ocf
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkDeflateEncode 7 1503818.6 instructions/op 125781 B/op 4 allocs/op
+BenchmarkZstdEncodeDecodeLowEntropyLong 118 103712.6 instructions/op 32812 B/op 2 allocs/op
+BenchmarkZstdEncodeDecodeHighEntropyLong 363 67338.0 instructions/op 35714 B/op 3 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/ocf	1.097s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/pkg/crc64
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkCrc64/64KB 55 853125.0 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/4KB 939 53360.6 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/1KB 3772 13388.1 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/BigEndian 954 53354.2 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/LittleEndian 846 53358.5 instructions/op 0 B/op 0 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/pkg/crc64	1.266s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/soe
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkEncodeSmall 8888 1030.6 instructions/op 16 B/op 2 allocs/op
+BenchmarkEncodeRecord 7495 1296.4 instructions/op 24 B/op 2 allocs/op
+BenchmarkAppendEncodeSmall 13006 864.1 instructions/op 1 B/op 1 allocs/op
+BenchmarkAppendEncodeRecord 9225 1105.8 instructions/op 8 B/op 1 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/soe	1.736s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkArrayEncode_Int32_1B/n=10 6780 1653.7 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=100 4291 3267.1 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=1000 759 21906.5 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=10 7240 1753.7 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=100 3828 3925.1 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=1000 625 28347.3 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=10 6438 2078.9 instructions/op 72 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=100 2245 7039.1 instructions/op 440 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=1000 268 59263.1 instructions/op 4120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=10 7222 1685.1 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=100 4410 3264.9 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=1000 757 21832.8 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=10 7112 1729.6 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=100 3915 3927.1 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=1000 615 28357.2 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=10 5536 2503.3 instructions/op 120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=100 1425 11249.7 instructions/op 920 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=1000 168 101934.5 instructions/op 8216 B/op 2 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=10 3020 3112.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=100 2454 5495.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=1000 457 35270.2 instructions/op 836 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=10 3870 3198.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=100 1957 8559.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=1000 250 71089.3 instructions/op 859 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=10 3402 3487.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=100 1516 12132.9 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=1000 183 111539.2 instructions/op 878 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=10 3822 2935.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=100 2392 5508.6 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=1000 464 34825.9 instructions/op 864 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=10 3102 3375.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=100 1846 8699.6 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=1000 238 73323.8 instructions/op 917 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=10 3190 4305.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=100 1045 20616.9 instructions/op 809 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=1000 114 197114.3 instructions/op 1037 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=10 4326 2657.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=100 2804 4452.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=1000 508 26350.4 instructions/op 833 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=10 4196 2726.6 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=100 2461 4790.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=1000 471 29009.9 instructions/op 863 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=10 3663 2903.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=100 1999 6783.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=1000 295 48615.1 instructions/op 820 B/op 4 allocs/op
+BenchmarkArrayDecode_String/n=10 2607 4542.6 instructions/op 1832 B/op 5 allocs/op
+BenchmarkArrayDecode_String/n=100 688 20107.7 instructions/op 1842 B/op 6 allocs/op
+BenchmarkArrayDecode_String/n=1000 79 181517.3 instructions/op 9788 B/op 27 allocs/op
+BenchmarkUnionMapEncode/long 3314 2953.1 instructions/op 2 B/op 1 allocs/op
+BenchmarkUnionMapEncode/string 4158 2706.1 instructions/op 8 B/op 1 allocs/op
+BenchmarkTypeConvertersDecode/hit 19624 573.5 instructions/op 0 B/op 0 allocs/op
+BenchmarkTypeConvertersDecode/miss 28542 428.9 instructions/op 0 B/op 0 allocs/op
+BenchmarkGenericDecodeWithConverter 2016 5081.1 instructions/op 414 B/op 8 allocs/op
+BenchmarkNullableUnionConverterDecode/ptr 3598 2858.4 instructions/op 24 B/op 3 allocs/op
+BenchmarkNullableUnionConverterDecode/slice 4143 2716.5 instructions/op 53 B/op 2 allocs/op
+BenchmarkEmbeddedValDecode 8586 1358.4 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedPtrDecode 8952 1391.9 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedValEncode 8880 1277.3 instructions/op 16 B/op 1 allocs/op
+BenchmarkEmbeddedPtrEncode 9586 1255.9 instructions/op 16 B/op 1 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/10 2176 4947.1 instructions/op 73 B/op 12 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/100 307 36756.2 instructions/op 456 B/op 102 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/1000 31 357452.5 instructions/op 4454 B/op 1002 allocs/op
+BenchmarkEnumEncode/symbols=3/index=0 9567 1159.7 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=3/index=2 9292 1223.2 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=0 7269 1150.2 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=99 1831 5400.8 instructions/op 19 B/op 2 allocs/op
+BenchmarkMapTextUnmarshalerDecode/10 498 19702.6 instructions/op 645 B/op 36 allocs/op
+BenchmarkMapTextUnmarshalerDecode/100 64 167702.4 instructions/op 5006 B/op 306 allocs/op
+BenchmarkMapTextUnmarshalerDecode/1000 5 2062420.2 instructions/op 99110 B/op 3020 allocs/op
+BenchmarkMapTextMarshalerEncode/10 1161 9344.7 instructions/op 344 B/op 14 allocs/op
+BenchmarkMapTextMarshalerEncode/100 170 69283.9 instructions/op 1464 B/op 104 allocs/op
+BenchmarkMapTextMarshalerEncode/1000 14 759910.4 instructions/op 16070 B/op 1004 allocs/op
+BenchmarkMapTimeKeyEncode/10 1016 11909.8 instructions/op 441 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/100 147 94684.8 instructions/op 2571 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/1000 13 945948.2 instructions/op 32876 B/op 4 allocs/op
+BenchmarkSuperheroDecode 2920 3939.4 instructions/op 51 B/op 0 allocs/op
+BenchmarkSuperheroEncode 3830 3265.0 instructions/op 113 B/op 1 allocs/op
+BenchmarkPartialSuperheroDecode 7268 1716.5 instructions/op 10 B/op 0 allocs/op
+BenchmarkSuperheroGenericDecode 237 41383.7 instructions/op 2061 B/op 60 allocs/op
+BenchmarkSuperheroReadNext 712 15559.0 instructions/op 1664 B/op 28 allocs/op
+BenchmarkSuperheroGenericEncode 373 30306.3 instructions/op 112 B/op 1 allocs/op
+BenchmarkSuperheroWriteFlush 4754 2855.6 instructions/op 0 B/op 0 allocs/op
+BenchmarkMapDecode/n=10 258 41650.9 instructions/op 2807 B/op 56 allocs/op
+BenchmarkMapDecode/n=50 63 182578.3 instructions/op 11498 B/op 218 allocs/op
+BenchmarkMapDecode/n=200 12 817660.8 instructions/op 55971 B/op 830 allocs/op
+BenchmarkMapGenericDecode/n=10 84 125775.7 instructions/op 7955 B/op 176 allocs/op
+BenchmarkMapGenericDecode/n=50 18 573711.5 instructions/op 34952 B/op 778 allocs/op
+BenchmarkMapGenericDecode/n=200 5 2348768.8 instructions/op 153056 B/op 3040 allocs/op
+BenchmarkDecodeSlabSize/128 178 70141.8 instructions/op 3260 B/op 26 allocs/op
+BenchmarkDecodeSlabSize/512 199 65990.9 instructions/op 2748 B/op 6 allocs/op
+BenchmarkDecodeSlabSize/1024 199 65235.9 instructions/op 2681 B/op 3 allocs/op
+BenchmarkDecodeSlabSize/4096 201 64815.1 instructions/op 2680 B/op 1 allocs/op
+BenchmarkEncodeWriteBufSize/128 274 49831.0 instructions/op 68 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/512 279 49442.6 instructions/op 55 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/1024 283 49463.4 instructions/op 53 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/4096 291 49400.0 instructions/op 13 B/op 0 allocs/op
+BenchmarkDecodeReadBufSize/128 160 77591.2 instructions/op 4233 B/op 29 allocs/op
+BenchmarkDecodeReadBufSize/512 186 69871.2 instructions/op 4062 B/op 11 allocs/op
+BenchmarkDecodeReadBufSize/1024 194 67940.5 instructions/op 4475 B/op 8 allocs/op
+BenchmarkDecodeReadBufSize/4096 194 68155.5 instructions/op 7515 B/op 7 allocs/op
+BenchmarkNullableUnionPtrDecode 11593 991.5 instructions/op 0 B/op 0 allocs/op
+BenchmarkNullableUnionSliceDecode 10298 1108.2 instructions/op 5 B/op 0 allocs/op
+BenchmarkSkipUnionRecordDecode 6760 1613.2 instructions/op 2 B/op 0 allocs/op
+BenchmarkSkipRecursiveUnionDecode 1926 5222.5 instructions/op 3 B/op 0 allocs/op
+BenchmarkRecursiveRecordDecode 170 74864.6 instructions/op 1600 B/op 100 allocs/op
+BenchmarkRecursiveArrayDecode 50 242811.6 instructions/op 11704 B/op 123 allocs/op
+BenchmarkResolvedRecordDecode 5836 1879.1 instructions/op 4 B/op 0 allocs/op
+BenchmarkRecursiveReadNext 5 2483689.0 instructions/op 738864 B/op 4398 allocs/op
+BenchmarkLargeBlockDecode/long_array 6 2594842.5 instructions/op 802904 B/op 2 allocs/op
+BenchmarkLargeBlockDecode/record_array 1 28227535.0 instructions/op 2403256 B/op 54 allocs/op
+BenchmarkLargeBlockDecode/generic_array 1 83353734.0 instructions/op 2406400 B/op 100018 allocs/op
+BenchmarkLargeBlockDecode/map 1 85845096.0 instructions/op 4786744 B/op 100763 allocs/op
+BenchmarkUnionConverterEncoderBuild/2 134 85172.1 instructions/op 8202 B/op 201 allocs/op
+BenchmarkUnionConverterEncoderBuild/32 127 84949.8 instructions/op 8367 B/op 202 allocs/op
+BenchmarkUnionGenericDecode 680 16545.2 instructions/op 1283 B/op 24 allocs/op
+BenchmarkUnionGenericEncode 1137 10037.9 instructions/op 25 B/op 1 allocs/op
+BenchmarkUnionMapStructDecode 808 13486.6 instructions/op 916 B/op 19 allocs/op
+BenchmarkUnionResolvedStructDecode/registered 2643 3887.4 instructions/op 113 B/op 3 allocs/op
+BenchmarkUnionResolvedStructDecode/unregistered 747 12602.8 instructions/op 900 B/op 17 allocs/op
+BenchmarkCodecBuildDisableCaching 226 50383.2 instructions/op 3869 B/op 70 allocs/op
+BenchmarkSchemaParse 20 536566.6 instructions/op 40880 B/op 738 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2	23.721s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/ocf
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkDeflateEncode 7 1511009.9 instructions/op 125781 B/op 4 allocs/op
+BenchmarkZstdEncodeDecodeLowEntropyLong 144 103830.2 instructions/op 30308 B/op 2 allocs/op
+BenchmarkZstdEncodeDecodeHighEntropyLong 354 67537.4 instructions/op 35828 B/op 3 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/ocf	1.115s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/pkg/crc64
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkCrc64/64KB 57 853087.6 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/4KB 937 53362.1 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/1KB 3567 13394.6 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/BigEndian 910 53358.3 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/LittleEndian 879 53363.2 instructions/op 0 B/op 0 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/pkg/crc64	1.354s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/soe
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkEncodeSmall 10292 1029.9 instructions/op 16 B/op 2 allocs/op
+BenchmarkEncodeRecord 7994 1289.1 instructions/op 24 B/op 2 allocs/op
+BenchmarkAppendEncodeSmall 12106 864.6 instructions/op 1 B/op 1 allocs/op
+BenchmarkAppendEncodeRecord 16917 1103.8 instructions/op 8 B/op 1 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/soe	1.977s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkArrayEncode_Int32_1B/n=10 6669 1667.2 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=100 3721 3261.4 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_1B/n=1000 733 21911.9 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=10 7107 1726.7 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=100 3818 3914.7 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_2B/n=1000 615 28385.9 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=10 6033 2046.3 instructions/op 72 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=100 2113 7028.6 instructions/op 440 B/op 2 allocs/op
+BenchmarkArrayEncode_Int32_Wide/n=1000 264 59474.6 instructions/op 4120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=10 6033 1767.2 instructions/op 40 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=100 4148 3346.6 instructions/op 136 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_1B/n=1000 734 21888.5 instructions/op 1176 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=10 6956 1751.3 instructions/op 48 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=100 3844 3945.2 instructions/op 232 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_2B/n=1000 622 28403.8 instructions/op 2072 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=10 5336 2511.0 instructions/op 120 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=100 1531 11267.5 instructions/op 920 B/op 2 allocs/op
+BenchmarkArrayEncode_Int64_Wide/n=1000 166 101118.9 instructions/op 8216 B/op 2 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=10 3367 3095.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=100 2280 5492.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_1B/n=1000 458 35228.6 instructions/op 836 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=10 3838 3150.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=100 1857 8542.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_2B/n=1000 243 71004.0 instructions/op 861 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=10 3471 3494.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=100 1562 12098.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int32_Wide/n=1000 184 110997.3 instructions/op 878 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=10 3771 2921.0 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=100 2462 5529.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_1B/n=1000 457 34513.6 instructions/op 865 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=10 3594 3345.5 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=100 1794 8687.8 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_2B/n=1000 242 72998.6 instructions/op 916 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=10 3043 4274.2 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=100 1021 20661.2 instructions/op 809 B/op 4 allocs/op
+BenchmarkArrayDecode_Int64_Wide/n=1000 115 196296.2 instructions/op 1035 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=10 4116 2675.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=100 2691 4489.7 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float32/n=1000 466 26383.7 instructions/op 835 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=10 3980 2777.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=100 2464 4805.3 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Float64/n=1000 460 29020.3 instructions/op 864 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=10 3526 2943.1 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=100 2065 6839.4 instructions/op 808 B/op 4 allocs/op
+BenchmarkArrayDecode_Bool/n=1000 288 48923.1 instructions/op 820 B/op 4 allocs/op
+BenchmarkArrayDecode_String/n=10 2518 4555.9 instructions/op 1832 B/op 5 allocs/op
+BenchmarkArrayDecode_String/n=100 663 20151.2 instructions/op 1842 B/op 6 allocs/op
+BenchmarkArrayDecode_String/n=1000 74 182934.8 instructions/op 9833 B/op 27 allocs/op
+BenchmarkUnionMapEncode/long 3387 2919.1 instructions/op 2 B/op 1 allocs/op
+BenchmarkUnionMapEncode/string 4225 2608.1 instructions/op 8 B/op 1 allocs/op
+BenchmarkTypeConvertersDecode/hit 20287 573.2 instructions/op 0 B/op 0 allocs/op
+BenchmarkTypeConvertersDecode/miss 27925 429.0 instructions/op 0 B/op 0 allocs/op
+BenchmarkGenericDecodeWithConverter 2038 5062.7 instructions/op 414 B/op 8 allocs/op
+BenchmarkNullableUnionConverterDecode/ptr 3501 2770.1 instructions/op 24 B/op 3 allocs/op
+BenchmarkNullableUnionConverterDecode/slice 3901 2708.3 instructions/op 53 B/op 2 allocs/op
+BenchmarkEmbeddedValDecode 8404 1336.6 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedPtrDecode 8769 1348.3 instructions/op 6 B/op 0 allocs/op
+BenchmarkEmbeddedValEncode 8179 1237.2 instructions/op 16 B/op 1 allocs/op
+BenchmarkEmbeddedPtrEncode 9354 1256.9 instructions/op 16 B/op 1 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/10 2110 5067.9 instructions/op 73 B/op 12 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/100 297 37026.4 instructions/op 456 B/op 102 allocs/op
+BenchmarkEnumArrayTextMarshalerEncode/1000 28 358142.1 instructions/op 4463 B/op 1002 allocs/op
+BenchmarkEnumEncode/symbols=3/index=0 9008 1214.5 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=3/index=2 8449 1306.3 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=0 7790 1248.7 instructions/op 17 B/op 2 allocs/op
+BenchmarkEnumEncode/symbols=100/index=99 1712 5492.1 instructions/op 19 B/op 2 allocs/op
+BenchmarkMapTextUnmarshalerDecode/10 492 20120.9 instructions/op 645 B/op 36 allocs/op
+BenchmarkMapTextUnmarshalerDecode/100 62 170699.3 instructions/op 5014 B/op 306 allocs/op
+BenchmarkMapTextUnmarshalerDecode/1000 5 2090223.0 instructions/op 99110 B/op 3020 allocs/op
+BenchmarkMapTextMarshalerEncode/10 1196 9295.5 instructions/op 344 B/op 14 allocs/op
+BenchmarkMapTextMarshalerEncode/100 174 68940.0 instructions/op 1464 B/op 104 allocs/op
+BenchmarkMapTextMarshalerEncode/1000 14 754329.4 instructions/op 16070 B/op 1004 allocs/op
+BenchmarkMapTimeKeyEncode/10 945 12402.0 instructions/op 442 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/100 148 94788.4 instructions/op 2571 B/op 4 allocs/op
+BenchmarkMapTimeKeyEncode/1000 13 944767.3 instructions/op 32876 B/op 4 allocs/op
+BenchmarkSuperheroDecode 3003 3947.9 instructions/op 51 B/op 0 allocs/op
+BenchmarkSuperheroEncode 3852 3264.0 instructions/op 113 B/op 1 allocs/op
+BenchmarkPartialSuperheroDecode 7236 1714.9 instructions/op 10 B/op 0 allocs/op
+BenchmarkSuperheroGenericDecode 244 40783.2 instructions/op 2060 B/op 60 allocs/op
+BenchmarkSuperheroReadNext 727 15488.4 instructions/op 1664 B/op 28 allocs/op
+BenchmarkSuperheroGenericEncode 382 30399.1 instructions/op 112 B/op 1 allocs/op
+BenchmarkSuperheroWriteFlush 4906 2842.0 instructions/op 0 B/op 0 allocs/op
+BenchmarkMapDecode/n=10 264 41764.0 instructions/op 2804 B/op 56 allocs/op
+BenchmarkMapDecode/n=50 64 180391.7 instructions/op 11514 B/op 218 allocs/op
+BenchmarkMapDecode/n=200 14 808121.1 instructions/op 55933 B/op 830 allocs/op
+BenchmarkMapGenericDecode/n=10 85 125155.4 instructions/op 7950 B/op 176 allocs/op
+BenchmarkMapGenericDecode/n=50 19 573471.3 instructions/op 35002 B/op 778 allocs/op
+BenchmarkMapGenericDecode/n=200 5 2347599.2 instructions/op 153056 B/op 3040 allocs/op
+BenchmarkDecodeSlabSize/128 181 70423.1 instructions/op 3259 B/op 26 allocs/op
+BenchmarkDecodeSlabSize/512 207 65707.7 instructions/op 2746 B/op 6 allocs/op
+BenchmarkDecodeSlabSize/1024 206 64841.6 instructions/op 2680 B/op 3 allocs/op
+BenchmarkDecodeSlabSize/4096 196 65037.9 instructions/op 2686 B/op 1 allocs/op
+BenchmarkEncodeWriteBufSize/128 276 49750.2 instructions/op 67 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/512 284 49448.8 instructions/op 54 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/1024 286 49451.4 instructions/op 52 B/op 0 allocs/op
+BenchmarkEncodeWriteBufSize/4096 286 49423.4 instructions/op 14 B/op 0 allocs/op
+BenchmarkDecodeReadBufSize/128 159 77349.4 instructions/op 4233 B/op 29 allocs/op
+BenchmarkDecodeReadBufSize/512 189 69616.0 instructions/op 4061 B/op 11 allocs/op
+BenchmarkDecodeReadBufSize/1024 192 68025.3 instructions/op 4476 B/op 8 allocs/op
+BenchmarkDecodeReadBufSize/4096 189 67902.2 instructions/op 7517 B/op 7 allocs/op
+BenchmarkNullableUnionPtrDecode 10297 991.5 instructions/op 0 B/op 0 allocs/op
+BenchmarkNullableUnionSliceDecode 10107 1131.6 instructions/op 5 B/op 0 allocs/op
+BenchmarkSkipUnionRecordDecode 6608 1612.3 instructions/op 2 B/op 0 allocs/op
+BenchmarkSkipRecursiveUnionDecode 2400 5208.8 instructions/op 2 B/op 0 allocs/op
+BenchmarkRecursiveRecordDecode 165 75526.6 instructions/op 1600 B/op 100 allocs/op
+BenchmarkRecursiveArrayDecode 51 242691.6 instructions/op 11702 B/op 123 allocs/op
+BenchmarkResolvedRecordDecode 6525 1882.3 instructions/op 3 B/op 0 allocs/op
+BenchmarkRecursiveReadNext 5 2427917.4 instructions/op 738864 B/op 4398 allocs/op
+BenchmarkLargeBlockDecode/long_array 6 2601809.2 instructions/op 802904 B/op 2 allocs/op
+BenchmarkLargeBlockDecode/record_array 1 28204278.0 instructions/op 2403256 B/op 54 allocs/op
+BenchmarkLargeBlockDecode/generic_array 1 83372504.0 instructions/op 2406560 B/op 100019 allocs/op
+BenchmarkLargeBlockDecode/map 1 85775184.0 instructions/op 4786904 B/op 100764 allocs/op
+BenchmarkUnionConverterEncoderBuild/2 121 86886.7 instructions/op 8252 B/op 202 allocs/op
+BenchmarkUnionConverterEncoderBuild/32 127 86953.7 instructions/op 8340 B/op 202 allocs/op
+BenchmarkUnionGenericDecode 655 16766.2 instructions/op 1283 B/op 24 allocs/op
+BenchmarkUnionGenericEncode 1126 10173.8 instructions/op 25 B/op 1 allocs/op
+BenchmarkUnionMapStructDecode 674 13639.3 instructions/op 917 B/op 19 allocs/op
+BenchmarkUnionResolvedStructDecode/registered 2577 3899.2 instructions/op 113 B/op 3 allocs/op
+BenchmarkUnionResolvedStructDecode/unregistered 945 12637.2 instructions/op 898 B/op 17 allocs/op
+BenchmarkCodecBuildDisableCaching 235 50039.0 instructions/op 3870 B/op 70 allocs/op
+BenchmarkSchemaParse 21 538777.6 instructions/op 40881 B/op 738 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2	23.181s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/ocf
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkDeflateEncode 8 1507428.0 instructions/op 111249 B/op 4 allocs/op
+BenchmarkZstdEncodeDecodeLowEntropyLong 116 104942.4 instructions/op 33051 B/op 2 allocs/op
+BenchmarkZstdEncodeDecodeHighEntropyLong 337 67294.7 instructions/op 36059 B/op 3 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/ocf	1.108s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/pkg/crc64
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkCrc64/64KB 54 853154.7 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/4KB 943 53360.8 instructions/op 0 B/op 0 allocs/op
+BenchmarkCrc64/1KB 3682 13384.6 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/BigEndian 871 53351.1 instructions/op 0 B/op 0 allocs/op
+BenchmarkSum/LittleEndian 924 53356.2 instructions/op 0 B/op 0 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/pkg/crc64	1.271s
+goos: linux
+goarch: amd64
+pkg: github.com/iskorotkov/avro/v2/soe
+cpu: Intel(R) Core(TM) i7-4910MQ CPU @ 2.90GHz
+BenchmarkEncodeSmall 9278 1030.0 instructions/op 16 B/op 2 allocs/op
+BenchmarkEncodeRecord 7762 1293.9 instructions/op 24 B/op 2 allocs/op
+BenchmarkAppendEncodeSmall 12048 863.2 instructions/op 1 B/op 1 allocs/op
+BenchmarkAppendEncodeRecord 8892 1104.5 instructions/op 8 B/op 1 allocs/op
+PASS
+ok  	github.com/iskorotkov/avro/v2/soe	1.655s
