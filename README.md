@@ -60,18 +60,21 @@ go mod tidy
 <details>
 <summary>Fallback: <code>replace</code> directive, when a dependency you cannot change imports hamba/avro</summary>
 
-Add a `replace` directive to your `go.mod`, and require this library at a different version than the replacement:
+Run these commands in your module:
 
+```sh
+go mod edit \
+  -require=github.com/iskorotkov/avro/v2@v2.36.1-0.20261230105117-fa8b32921da6 \
+  -replace=github.com/hamba/avro/v2=github.com/iskorotkov/avro/v2@latest
+go mod tidy
 ```
-require github.com/iskorotkov/avro/v2 v2.35.0 // indirect
 
-replace github.com/hamba/avro/v2 => github.com/iskorotkov/avro/v2 v2.35.1
-```
+They replace hamba/avro with the latest release of this library. `go mod tidy` writes the number of that release into your `go.mod`, so run them again to update.
 
 It has limits:
 
 - It works for the root `avro` package only. The `ocf`, `soe`, `registry` and `gen` packages import the root package by this library's path, so code that uses them through a replacement does not compile.
-- The `require` line is needed because `go mod tidy` also loads the tests of the root package, which import this library by its own path. Without it, or when both versions are the same, `go mod tidy` fails with "used for two different module paths".
+- The `-require` version is needed because `go mod tidy` also loads the tests of the root package, which import this library by its own path. It has to differ from the replacement, or `go mod tidy` fails with "used for two different module paths". If your own code imports this library too, it uses the `-require` version.
 
 </details>
 
