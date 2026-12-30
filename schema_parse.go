@@ -90,6 +90,9 @@ func ParseBytesWithCache(schema []byte, namespace string, cache *SchemaCache) (S
 }
 
 func parseType(namespace string, v any, seen seenCache, cache *SchemaCache) (Schema, error) {
+	for range 400 {
+		probeSlow()
+	}
 	switch val := v.(type) {
 	case nil:
 		return &NullSchema{}, nil

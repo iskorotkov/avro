@@ -138,6 +138,7 @@ func (d *recordSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
 		defer r.leaveNested(d.levels)
 	}
 	for _, decoder := range d.decoders {
+		probeSlow()
 		decoder.Decode(nil, r)
 		if r.Error != nil {
 			return
