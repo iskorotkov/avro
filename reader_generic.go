@@ -39,7 +39,9 @@ func (r *Reader) atCleanEnd() bool {
 }
 
 func (r *Reader) readNext(schema Schema) any {
-	probeSlow()
+	for range 8 {
+		probeSlow()
+	}
 	var ls LogicalSchema
 	lts, ok := schema.(LogicalTypeSchema)
 	if ok {
