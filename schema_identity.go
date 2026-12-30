@@ -21,6 +21,9 @@ func appendIdentity(identity []byte, schema Schema, seen map[NamedSchema]struct{
 			return identity
 		}
 		seen[named] = struct{}{}
+		if aliases := named.Aliases(); len(aliases) > 0 {
+			identity = fmt.Appendf(identity, "%q%q;", named.FullName(), aliases)
+		}
 	}
 	if isRef {
 		fp := schema.Fingerprint()

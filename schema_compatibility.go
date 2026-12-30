@@ -7,12 +7,6 @@ import (
 	"sync"
 )
 
-type recursionError struct{}
-
-func (e recursionError) Error() string {
-	return ""
-}
-
 type compatKey struct {
 	reader [32]byte
 	writer [32]byte
@@ -34,31 +28,68 @@ func (c *SchemaCompatibility) Compatible(reader, writer Schema) error {
 }
 
 func (c *SchemaCompatibility) compatible(reader, writer Schema) error {
-	key := compatKey{reader: reader.Fingerprint(), writer: writer.Fingerprint()}
-	if err, ok := c.cache.Load(key); ok {
-		if _, ok := err.(recursionError); ok {
-			// Break the recursion here.
-			return nil
-		}
-
-		if err == nil {
-			return nil
-		}
-
-		return err.(error)
+	if err, ok := c.verdict(compatKeyOf(reader, writer)); ok {
+		return err
 	}
 
-	c.cache.Store(key, recursionError{})
+	check := &compatCheck{SchemaCompatibility: c, assumed: map[compatKey]struct{}{}}
+	if err := check.compatible(reader, writer); err != nil {
+		return err
+	}
+	for _, key := range check.pairs {
+		c.cache.Store(key, nil)
+	}
+	return nil
+}
+
+func compatKeyOf(reader, writer Schema) compatKey {
+	return compatKey{reader: reader.CacheFingerprint(), writer: writer.CacheFingerprint()}
+}
+
+func (c *SchemaCompatibility) verdict(key compatKey) (err error, ok bool) {
+	v, ok := c.cache.Load(key)
+	err, _ = v.(error)
+	return err, ok
+}
+
+// compatCheck is one check of two schemas. A pair of schemas inside them that leads back to itself is assumed to be
+// compatible, so pairs found compatible stay with the check until all of it has passed.
+type compatCheck struct {
+	*SchemaCompatibility
+
+	assumed map[compatKey]struct{}
+	pairs   []compatKey
+}
+
+func (c *compatCheck) compatible(reader, writer Schema) error {
+	key := compatKeyOf(reader, writer)
+	if _, ok := c.assumed[key]; ok {
+		return nil
+	}
+	if err, ok := c.verdict(key); ok {
+		return err
+	}
+
+	start := len(c.pairs)
+	c.pairs = append(c.pairs, key)
+	c.assumed[key] = struct{}{}
 	err := c.match(reader, writer)
-	if err != nil {
-		// We dont want to pay the cost of fmt.Errorf every time
-		err = errors.New(err.Error())
+	if err == nil {
+		return nil
 	}
+
+	// The pairs found compatible since then may have relied on this one.
+	for _, pair := range c.pairs[start:] {
+		delete(c.assumed, pair)
+	}
+	c.pairs = c.pairs[:start]
+	// We dont want to pay the cost of fmt.Errorf every time
+	err = errors.New(err.Error())
 	c.cache.Store(key, err)
 	return err
 }
 
-func (c *SchemaCompatibility) match(reader, writer Schema) error {
+func (c *compatCheck) match(reader, writer Schema) error {
 	// If the schema is a reference, get the actual schema
 	if reader.Type() == Ref {
 		reader = reader.(*RefSchema).Schema()
@@ -220,7 +251,7 @@ func (c *SchemaCompatibility) identicalEnumSymbols(reader, writer *EnumSchema) b
 	return true
 }
 
-func (c *SchemaCompatibility) checkRecordFields(reader, writer *RecordSchema) error {
+func (c *compatCheck) checkRecordFields(reader, writer *RecordSchema) error {
 	for _, field := range reader.Fields() {
 		f, ok := c.getField(writer.Fields(), field, func(gfo *getFieldOptions) {
 			gfo.fieldAlias = true
