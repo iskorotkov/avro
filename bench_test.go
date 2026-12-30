@@ -149,14 +149,18 @@ func BenchmarkSuperheroGenericEncode(b *testing.B) {
 	super := map[string]any{
 		"id":             234765,
 		"affiliation_id": 9867,
-		"Name":           "Wolverine",
-		"life":           85.25,
-		"energy":         32.75,
+		"name":           "Wolverine",
+		"life":           float32(85.25),
+		"energy":         float32(32.75),
 		"powers": []map[string]any{
-			{"id": 2345, "name": "Bone Claws", "damage": 5, "energy": 1.15, "passive": false},
-			{"id": 2346, "name": "Regeneration", "damage": -2, "energy": 0.55, "passive": true},
-			{"id": 2347, "name": "Adamant skeleton", "damage": -10, "energy": 0, "passive": true},
+			{"id": 2345, "name": "Bone Claws", "damage": float32(5), "energy": float32(1.15), "passive": false},
+			{"id": 2346, "name": "Regeneration", "damage": float32(-2), "energy": float32(0.55), "passive": true},
+			{"id": 2347, "name": "Adamant skeleton", "damage": float32(-10), "energy": float32(0), "passive": true},
 		},
+	}
+
+	if _, err = avro.Marshal(schema, super); err != nil {
+		b.Fatal(err)
 	}
 
 	b.ReportAllocs()
@@ -460,6 +464,61 @@ func BenchmarkRecursiveRecordDecode(b *testing.B) {
 
 	for b.Loop() {
 		var got node
+		_ = avro.Unmarshal(schema, data, &got)
+	}
+}
+
+func BenchmarkRecursiveArrayDecode(b *testing.B) {
+	schema := avro.MustParse(`{"type":"record","name":"N","fields":[
+		{"name":"v","type":"long"},{"name":"children","type":{"type":"array","items":"N"}}]}`)
+	type node struct {
+		V        int64  `avro:"v"`
+		Children []node `avro:"children"`
+	}
+	tree := node{V: 1}
+	for range 5 {
+		tree = node{V: 1, Children: []node{tree, tree, tree}}
+	}
+	data, err := avro.Marshal(schema, tree)
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(data)))
+
+	for b.Loop() {
+		var got node
+		_ = avro.Unmarshal(schema, data, &got)
+	}
+}
+
+func BenchmarkResolvedRecordDecode(b *testing.B) {
+	writer := avro.MustParse(`{"type":"record","name":"R","fields":[
+		{"name":"a","type":"int"},{"name":"dropped","type":"string"},{"name":"b","type":"string"}]}`)
+	reader := avro.MustParse(`{"type":"record","name":"R","fields":[
+		{"name":"b","type":"string"},{"name":"a","type":"long"},{"name":"added","type":"string","default":"x"}]}`)
+	schema, err := avro.NewSchemaCompatibility().Resolve(reader, writer)
+	if err != nil {
+		b.Fatal(err)
+	}
+	data, err := avro.Marshal(writer, map[string]any{"a": 1, "dropped": "gone", "b": "kept"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	var got struct {
+		A     int64  `avro:"a"`
+		B     string `avro:"b"`
+		Added string `avro:"added"`
+	}
+	if err := avro.Unmarshal(schema, data, &got); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(data)))
+
+	for b.Loop() {
 		_ = avro.Unmarshal(schema, data, &got)
 	}
 }
