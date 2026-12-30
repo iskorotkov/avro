@@ -8,13 +8,13 @@ permissions:
   contents: read
 
 jobs:
-  wall:
+  layouts:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        i: [1, 2, 3, 4, 5, 6, 7, 8]
+        i: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,23 +22,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26"
-      - run: bash .github/bench-probe/variants.sh "$RUNNER_TEMP/v"
       - run: |
-          mkdir -p "out/wall-${{ matrix.i }}"
-          { lscpu; cat /proc/sys/kernel/perf_event_paranoid; sudo dmesg | grep -iE 'pmu|perf' || true; ls /sys/bus/event_source/devices; } > "out/wall-${{ matrix.i }}/machine.txt" 2>&1
-          sudo sysctl -w kernel.perf_event_paranoid=-1
-          bash .github/bench-probe/wall.sh "$RUNNER_TEMP/v" "out/wall-${{ matrix.i }}" 480
+          O="out/layouts-${{ matrix.i }}"; mkdir -p "$O"; lscpu > "$O/machine.txt"
+          bash .github/bench-probe/variants.sh "$RUNNER_TEMP/v"
+          timeout 700 bash .github/bench-probe/layouts.sh "$RUNNER_TEMP/v" "$O" 24
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
-          name: wall-${{ matrix.i }}
+          name: layouts-${{ matrix.i }}
           path: out
 
-  icount:
+  compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
+        v: [b, l, s]
         i: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,19 +48,20 @@ jobs:
         with:
           go-version: "1.26"
       - run: |
-          mkdir -p "out/icount-${{ matrix.i }}"; O="$PWD/out/icount-${{ matrix.i }}"; V="$RUNNER_TEMP/v"; lscpu > "$O/machine.txt"
-          S=$SECONDS; sudo apt-get install -y -q valgrind > /dev/null || { sudo apt-get update -q; sudo apt-get install -y -q valgrind; }; echo "valgrind install $((SECONDS - S))s" > "$O/time.txt"; valgrind --version >> "$O/time.txt"
-          bash .github/bench-probe/variants.sh "$V"
-          cp .github/bench-probe/icount.go.txt "$RUNNER_TEMP/icount.go"; go build -o "$RUNNER_TEMP/icount" "$RUNNER_TEMP/icount.go"
-          for v in a b l s; do S=$SECONDS; timeout 200 "$RUNNER_TEMP/icount" -out "$O/$v.tsv" -budget 2ms "$v=$V/src-$v=$V/$v-r.test" 2> "$O/$v.err" || true; echo "$v $((SECONDS - S))s" >> "$O/time.txt"; done
+          O="$PWD/out/compare-${{ matrix.v }}-${{ matrix.i }}"; mkdir -p "$O"; lscpu > "$O/machine.txt"; V="$RUNNER_TEMP/v"; S=$SECONDS
+          sudo apt-get install -y -q valgrind > /dev/null || { sudo apt-get update -q; sudo apt-get install -y -q valgrind; }
+          echo "install $((SECONDS - S))s" > "$O/time.txt"; S=$SECONDS
+          bash .github/bench-probe/variants.sh "$V"; echo "build three variants $((SECONDS - S))s" >> "$O/time.txt"
+          cp .github/bench-probe/compare.go.txt "$RUNNER_TEMP/compare.go"; go build -o "$RUNNER_TEMP/compare" "$RUNNER_TEMP/compare.go"
+          "$RUNNER_TEMP/compare" -out "$O/compare.tsv" "$V/src-a" "$V/a" "$V/src-${{ matrix.v }}" "$V/${{ matrix.v }}" 2>&1 | tee -a "$O/time.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: icount-${{ matrix.i }}
+          name: compare-${{ matrix.v }}-${{ matrix.i }}
           path: out
 
   collect:
-    needs: [wall, icount]
+    needs: [layouts, compare]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -73,5 +74,5 @@ jobs:
           merge-multiple: true
       - run: |
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
-          git checkout --orphan wip/ci/bench-noise-results; git rm -rfq --cached .; git add -f results
-          git commit -qm "ci(bench): collect noise probe results"; git push -f origin wip/ci/bench-noise-results
+          git checkout --orphan wip/ci/bench-noise-results-2; git rm -rfq --cached .; git add -f results
+          git commit -qm "ci(bench): collect noise probe results"; git push -f origin wip/ci/bench-noise-results-2

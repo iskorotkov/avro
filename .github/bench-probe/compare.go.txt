@@ -1,0 +1,137 @@
+// icount counts instructions per operation of Go benchmarks under valgrind.
+// It runs each benchmark with a few and with many iterations and reports the difference per iteration, so start-up and set-up cancel out.
+// Benchmarks that differ by more than -screen after one run are run -again more times in both versions, and the medians decide.
+// usage: compare -out f.tsv oldsrc oldprefix newsrc newprefix, where prefix-r.test, prefix-ocf.test, ... are test binaries.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var line = regexp.MustCompile(`(?m)^(Benchmark\S+)\s+\d+\s+([\d.]+) ns/op`)
+var refs = regexp.MustCompile(`I\s+refs:\s+([\d,]+)`)
+
+func env(kv ...string) []string {
+	return append(os.Environ(), append([]string{"GOGC=off", "GOMAXPROCS=1"}, kv...)...)
+}
+
+func pattern(b string) string {
+	p := strings.Split(b, "/")
+	for i := range p {
+		p[i] = "^" + regexp.QuoteMeta(p[i]) + "$"
+	}
+	return strings.Join(p, "/")
+}
+
+func count(dir, bin, b string, n int) (int64, error) {
+	c := exec.Command("valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null", bin,
+		"-test.run=^$", "-test.bench="+pattern(b), "-test.benchtime="+strconv.Itoa(n)+"x")
+	c.Dir, c.Env = dir, env()
+	out, err := c.CombinedOutput()
+	m := refs.FindSubmatch(out)
+	if err != nil || m == nil || !strings.Contains(string(out), b) {
+		return 0, fmt.Errorf("%s: %v %.300s", b, err, out)
+	}
+	return strconv.ParseInt(strings.ReplaceAll(string(m[1]), ",", ""), 10, 64)
+}
+
+type bench struct {
+	pkg, name string
+	k, n      int
+	v         [2][]float64
+}
+
+func median(x []float64) float64 {
+	x = slices.Sorted(slices.Values(x))
+	return (x[(len(x)-1)/2] + x[len(x)/2]) / 2
+}
+
+func (b *bench) delta() float64 { return 100 * (median(b.v[1])/median(b.v[0]) - 1) }
+
+func main() {
+	out := flag.String("out", "compare.tsv", "")
+	budget := flag.Duration("budget", 2*time.Millisecond, "native time of the long run")
+	screen := flag.Float64("screen", 2, "percent")
+	again := flag.Int("again", 4, "")
+	flag.Parse()
+	src, pre := [2]string{flag.Arg(0), flag.Arg(2)}, [2]string{flag.Arg(1), flag.Arg(3)}
+	bin := func(v int, pkg string) string {
+		return pre[v] + "-" + map[string]string{".": "r", "ocf": "ocf", "soe": "soe", "pkg/crc64": "pkg_crc64"}[pkg] + ".test"
+	}
+	var all []*bench
+	for _, pkg := range []string{".", "ocf", "soe", "pkg/crc64"} {
+		seen := [2]map[string]float64{{}, {}}
+		for v := range 2 {
+			c := exec.Command(bin(v, pkg), "-test.run=^$", "-test.bench=.", "-test.benchtime=5ms")
+			c.Dir, c.Env = filepath.Join(src[v], pkg), env()
+			o, err := c.Output()
+			if err != nil {
+				panic(err)
+			}
+			for _, m := range line.FindAllSubmatch(o, -1) {
+				seen[v][string(m[1])], _ = strconv.ParseFloat(string(m[2]), 64)
+			}
+		}
+		for name, ns := range seen[0] {
+			if _, ok := seen[1][name]; ok {
+				n := max(8, int(float64(budget.Nanoseconds())/ns))
+				all = append(all, &bench{pkg: pkg, name: name, k: max(2, n/20), n: n})
+			}
+		}
+	}
+	sem := make(chan struct{}, runtime.NumCPU())
+	measure := func(bs []*bench, reps int) {
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for _, b := range bs {
+			for i := range 2 * reps {
+				wg.Go(func() {
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					v := i % 2
+					dir := filepath.Join(src[v], b.pkg)
+					x, e1 := count(dir, bin(v, b.pkg), b.name, b.k)
+					y, e2 := count(dir, bin(v, b.pkg), b.name, b.n)
+					if e1 != nil || e2 != nil {
+						fmt.Fprintln(os.Stderr, e1, e2)
+						return
+					}
+					mu.Lock()
+					b.v[v] = append(b.v[v], float64(y-x)/float64(b.n-b.k))
+					mu.Unlock()
+				})
+			}
+		}
+		wg.Wait()
+	}
+	t := time.Now()
+	measure(all, 1)
+	all = slices.DeleteFunc(all, func(b *bench) bool { return len(b.v[0]) == 0 || len(b.v[1]) == 0 })
+	first := map[*bench]float64{}
+	var redo []*bench
+	for _, b := range all {
+		first[b] = b.delta()
+		if d := b.delta(); d > *screen || d < -*screen {
+			redo = append(redo, b)
+		}
+	}
+	fmt.Printf("screened %d in %.0fs, repeating %d\n", len(all), time.Since(t).Seconds(), len(redo))
+	measure(redo, *again)
+	fmt.Printf("total %.0fs\n", time.Since(t).Seconds())
+	f, _ := os.Create(*out)
+	defer f.Close()
+	for _, b := range all {
+		fmt.Fprintf(f, "%s\t%s\t%.1f\t%.1f\t%.3f\t%.3f\t%d\n", b.pkg, b.name, median(b.v[0]), median(b.v[1]), first[b], b.delta(), len(b.v[0]))
+	}
+}
