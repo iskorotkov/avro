@@ -1,0 +1,2 @@
+
+func init() { panic("broken") }
