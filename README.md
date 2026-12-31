@@ -28,6 +28,7 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 - **Bug fix:** corrected `local-timestamp-*` decoding to reinterpret wall-clock components in the local zone instead of subtracting the zone offset, fixing values around DST transitions
 - **Bug fix:** `time.Duration` values are now rejected for `local-timestamp-*` schemas instead of being silently encoded as raw nanoseconds
 - **Bug fix:** registered missing logical types for local timestamps (`local-timestamp-millis`, `local-timestamp-micros`), which caused decoding errors
+- **Bug fix:** a value read with a schema from `SchemaCompatibility.Resolve` is no longer decoded with the decoder of another writer whose schema differs only in which nested field has another type
 - **Bug fix:** fixed enum type duplication in Go code generation (`avrogen`)
 - **Security:** decoding rejects hostile payloads: nesting of recursive records is limited by the new `Config.MaxDepth` (default 10000, negative disables it, also applied when encoding, which rejects cyclic values), array and map counts are checked against the remaining input, or allocated in bounded chunks when its length is unknown, values built without reading input (nulls, empty records, field defaults) are limited by the new `Config.MaxValuesWithoutInput`, fixed values are checked against the remaining input before they are allocated, decoding stops at the first error, and skipped fields and `Reader.ReadNext` obey the same limits
 - **Breaking:** a value that builds more than 1,048,576 values that take no bytes, such as nulls, empty records and field defaults, beyond four for each byte it reads now fails with `ErrMaxValuesWithoutInput` unless `Config.MaxValuesWithoutInput` is raised; `Reader.ReadNext` now keeps to `Config.MaxSliceAllocSize` and `Config.MaxMapAllocSize`, which it ignored; a field default is no longer left empty when it is longer than they allow
@@ -37,11 +38,14 @@ Unresolved issues from hamba/avro are tracked in [ISSUES.md](./ISSUES.md).
 - **Feature:** `Config.MaxTotalItems` limits how many array items and map entries one decoded value holds together, over all of its arrays and maps
 - **Bug fix:** `Unmarshal`, `Decoder.Decode` and `Reader.ReadNext` return an error wrapping `io.ErrUnexpectedEOF` when the input ends inside a value instead of silently returning a partially filled value; `Decoder.Decode` still returns `io.EOF` at a clean value boundary; `Reader.ReadBytes` and `Reader.ReadString` return `nil`/`""` when they fail, and `soe` `DecodeUnverified` fails with `io.ErrUnexpectedEOF` when the payload after the header is empty or truncated
 - **Bug fix:** `Decoder.Decode` returns the error of its reader instead of `io.EOF` when reading fails between two values, and an OCF block that holds fewer values than it counts fails with an error wrapping `io.ErrUnexpectedEOF` instead of `io.EOF`
+- **Bug fix:** an OCF decoder reads on after a block without values and reads values that take no bytes, such as records of nulls, up to `Config.MaxValuesWithoutInput`; a block that holds more data than the values it counts fails instead of being read as part of the next block, unless it counts none and is skipped
 - **Bug fix:** a union branch index outside the `int` range fails with `unknown union type` on every decode path instead of being truncated to a valid branch; before, only `Reader.ReadNext` rejected it
 - **Bug fix:** an enum symbol index outside the `int` range fails with `unknown enum symbol` on every decode path instead of being truncated to a valid symbol
+- **Bug fix:** a `SchemaCompatibility` that is used for several checks or from several goroutines no longer reports incompatible schemas as compatible: checks that have not finished or have failed are not reused, and schemas that differ only in defaults or aliases are told apart
 - **Security:** schemas are limited when parsed: names, field names, aliases and enum symbols to 1024 bytes, field defaults to 250,000 values over the whole schema, and the default of a fixed type over 4096 bytes to its exact length; a decimal with a precision above 1000 is read as its underlying type
 - **Breaking:** an OCF decoder uses a schema cache of its own unless `ocf.WithDecoderSchemaCache` is given, instead of `avro.DefaultSchemaCache` (as does an encoder that appends to an existing file, for the types the file defines), and stops at the first value that fails to decode
 - **Bug fix:** a union decoded into a struct that does not implement `UnionConverter`, or into a map of interfaces other than `any`, returns an error; type converters and `UnionConverter`s are not called after an error, and what a converter returns for a union must fit the field; schemas that differ only in field defaults no longer share an encoder; encoding a field left out of a struct writes a null default of a union of more than two types instead of panicking; an empty array or a null union replaces what a reused target held; a field skipped after schema resolution is read as its writer wrote it; appending to a slice returned for a `bytes` value no longer writes over later values; a `bytes` decimal decodes into a `big.Rat` held by value; `uint64` values of a fixed type can be encoded and decoded concurrently
+- **Bug fix:** `SchemaCompatibility.Resolve` resolves schemas whose records contain themselves instead of overflowing the stack
 - **Feature:** limit violations can be matched with `errors.Is` against the exported `ErrMaxDepth`, `ErrMaxSliceAllocSize`, `ErrMaxMapAllocSize`, `ErrMaxTotalItems`, `ErrMaxByteSliceSize` and `ErrMaxValuesWithoutInput`; an array or map count that cannot fit in the remaining input is reported as truncated input, wrapping `io.ErrUnexpectedEOF`
 - **Go 1.26+ required:** minimum Go version raised to 1.26; codebase updated to use latest Go idioms
 - **CI updated:** tested on Go 1.26 and 1.27; tools (golangci-lint, gotestsum) pinned via `go.mod` `tool` directive
@@ -60,18 +64,21 @@ go mod tidy
 <details>
 <summary>Fallback: <code>replace</code> directive, when a dependency you cannot change imports hamba/avro</summary>
 
-Add a `replace` directive to your `go.mod`, and require this library at a different version than the replacement:
+Run these commands in your module:
 
+```sh
+go mod edit \
+  -require=github.com/iskorotkov/avro/v2@v2.36.1-0.20261230105117-fa8b32921da6 \
+  -replace=github.com/hamba/avro/v2=github.com/iskorotkov/avro/v2@latest
+go mod tidy
 ```
-require github.com/iskorotkov/avro/v2 v2.35.0 // indirect
 
-replace github.com/hamba/avro/v2 => github.com/iskorotkov/avro/v2 v2.35.1
-```
+They replace hamba/avro with the latest release of this library. `go mod tidy` writes the number of that release into your `go.mod`, so run them again to update.
 
 It has limits:
 
 - It works for the root `avro` package only. The `ocf`, `soe`, `registry` and `gen` packages import the root package by this library's path, so code that uses them through a replacement does not compile.
-- The `require` line is needed because `go mod tidy` also loads the tests of the root package, which import this library by its own path. Without it, or when both versions are the same, `go mod tidy` fails with "used for two different module paths".
+- The `-require` version is needed because `go mod tidy` also loads the tests of the root package, which import this library by its own path. It has to differ from the replacement, or `go mod tidy` fails with "used for two different module paths". If your own code imports this library too, it uses the `-require` version.
 
 </details>
 

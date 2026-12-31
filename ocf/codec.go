@@ -126,11 +126,25 @@ func borrowFlateReader(b []byte) io.ReadCloser {
 func (c *DeflateCodec) Encode(b []byte) []byte {
 	data := bytes.NewBuffer(make([]byte, 0, len(b)))
 
-	w, _ := flate.NewWriter(data, c.compLvl)
+	w := borrowFlateWriter(data, c.compLvl)
 	_, _ = w.Write(b)
 	_ = w.Close()
+	flateWriters[c.compLvl-flate.HuffmanOnly].Put(w)
 
 	return data.Bytes()
+}
+
+// flateWriters holds one pool per compression level, from [flate.HuffmanOnly] to [flate.BestCompression]:
+// a writer keeps its level across Reset.
+var flateWriters [flate.BestCompression - flate.HuffmanOnly + 1]sync.Pool
+
+func borrowFlateWriter(dst io.Writer, level int) *flate.Writer {
+	if w, ok := flateWriters[level-flate.HuffmanOnly].Get().(*flate.Writer); ok {
+		w.Reset(dst)
+		return w
+	}
+	w, _ := flate.NewWriter(dst, level)
+	return w
 }
 
 // snappyMaxExpansion is more than how many times snappy data can grow: an element of three bytes copies at most 64.

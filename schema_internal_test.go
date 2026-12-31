@@ -376,12 +376,6 @@ func TestIsValidDefault(t *testing.T) {
 	}
 }
 
-func TestRecursionError_Error(t *testing.T) {
-	err := recursionError{}
-
-	assert.Equal(t, "", err.Error())
-}
-
 func TestSchema_FingerprintUsingCaches(t *testing.T) {
 	schema := NewPrimitiveSchema(String, nil)
 

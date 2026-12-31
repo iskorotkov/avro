@@ -7,12 +7,6 @@ import (
 	"sync"
 )
 
-type recursionError struct{}
-
-func (e recursionError) Error() string {
-	return ""
-}
-
 type compatKey struct {
 	reader [32]byte
 	writer [32]byte
@@ -34,31 +28,68 @@ func (c *SchemaCompatibility) Compatible(reader, writer Schema) error {
 }
 
 func (c *SchemaCompatibility) compatible(reader, writer Schema) error {
-	key := compatKey{reader: reader.Fingerprint(), writer: writer.Fingerprint()}
-	if err, ok := c.cache.Load(key); ok {
-		if _, ok := err.(recursionError); ok {
-			// Break the recursion here.
-			return nil
-		}
-
-		if err == nil {
-			return nil
-		}
-
-		return err.(error)
+	if err, ok := c.verdict(compatKeyOf(reader, writer)); ok {
+		return err
 	}
 
-	c.cache.Store(key, recursionError{})
+	check := &compatCheck{SchemaCompatibility: c, assumed: map[compatKey]struct{}{}}
+	if err := check.compatible(reader, writer); err != nil {
+		return err
+	}
+	for _, key := range check.pairs {
+		c.cache.Store(key, nil)
+	}
+	return nil
+}
+
+func compatKeyOf(reader, writer Schema) compatKey {
+	return compatKey{reader: reader.CacheFingerprint(), writer: writer.CacheFingerprint()}
+}
+
+func (c *SchemaCompatibility) verdict(key compatKey) (err error, ok bool) {
+	v, ok := c.cache.Load(key)
+	err, _ = v.(error)
+	return err, ok
+}
+
+// compatCheck is one check of two schemas. A pair of schemas inside them that leads back to itself is assumed to be
+// compatible, so pairs found compatible stay with the check until all of it has passed.
+type compatCheck struct {
+	*SchemaCompatibility
+
+	assumed map[compatKey]struct{}
+	pairs   []compatKey
+}
+
+func (c *compatCheck) compatible(reader, writer Schema) error {
+	key := compatKeyOf(reader, writer)
+	if _, ok := c.assumed[key]; ok {
+		return nil
+	}
+	if err, ok := c.verdict(key); ok {
+		return err
+	}
+
+	start := len(c.pairs)
+	c.pairs = append(c.pairs, key)
+	c.assumed[key] = struct{}{}
 	err := c.match(reader, writer)
-	if err != nil {
-		// We dont want to pay the cost of fmt.Errorf every time
-		err = errors.New(err.Error())
+	if err == nil {
+		return nil
 	}
+
+	// The pairs found compatible since then may have relied on this one.
+	for _, pair := range c.pairs[start:] {
+		delete(c.assumed, pair)
+	}
+	c.pairs = c.pairs[:start]
+	// We dont want to pay the cost of fmt.Errorf every time
+	err = errors.New(err.Error())
 	c.cache.Store(key, err)
 	return err
 }
 
-func (c *SchemaCompatibility) match(reader, writer Schema) error {
+func (c *compatCheck) match(reader, writer Schema) error {
 	// If the schema is a reference, get the actual schema
 	if reader.Type() == Ref {
 		reader = reader.(*RefSchema).Schema()
@@ -220,7 +251,7 @@ func (c *SchemaCompatibility) identicalEnumSymbols(reader, writer *EnumSchema) b
 	return true
 }
 
-func (c *SchemaCompatibility) checkRecordFields(reader, writer *RecordSchema) error {
+func (c *compatCheck) checkRecordFields(reader, writer *RecordSchema) error {
 	for _, field := range reader.Fields() {
 		f, ok := c.getField(writer.Fields(), field, func(gfo *getFieldOptions) {
 			gfo.fieldAlias = true
@@ -279,12 +310,33 @@ func (c *SchemaCompatibility) Resolve(reader, writer Schema) (Schema, error) {
 		return nil, err
 	}
 
-	schema, _, err := c.resolve(reader, writer)
+	r := &resolver{SchemaCompatibility: c, records: map[recordPair]*RecordSchema{}}
+	schema, _, err := r.resolve(reader, writer)
 	return schema, err
 }
 
+type recordPair struct {
+	reader, writer *RecordSchema
+}
+
+// resolver holds the records of one Resolve call, so that each pair is resolved once, however often the schemas refer to it.
+type resolver struct {
+	*SchemaCompatibility
+
+	records map[recordPair]*RecordSchema
+	pairs   []recordPair
+}
+
+// forgetFrom drops the records added since there were n pairs, which may refer to one that failed to resolve.
+func (c *resolver) forgetFrom(n int) {
+	for _, pair := range c.pairs[n:] {
+		delete(c.records, pair)
+	}
+	c.pairs = c.pairs[:n]
+}
+
 // resolve requires the reader's schema to be already compatible with the writer's.
-func (c *SchemaCompatibility) resolve(reader, writer Schema) (schema Schema, resolved bool, err error) {
+func (c *resolver) resolve(reader, writer Schema) (schema Schema, resolved bool, err error) {
 	if reader.Type() == Ref {
 		reader = reader.(*RefSchema).Schema()
 	}
@@ -300,8 +352,10 @@ func (c *SchemaCompatibility) resolve(reader, writer Schema) (schema Schema, res
 				if err := c.compatible(schema, writer); err != nil {
 					continue
 				}
+				known := len(c.pairs)
 				sch, _, err := c.resolve(schema, writer)
 				if err != nil {
+					c.forgetFrom(known)
 					continue
 				}
 				return sch, true, nil
@@ -403,15 +457,28 @@ func (c *SchemaCompatibility) resolve(reader, writer Schema) (schema Schema, res
 	}
 
 	if writer.Type() == Record {
-		return c.resolveRecord(reader, writer)
+		return c.resolveRecord(reader.(*RecordSchema), writer.(*RecordSchema))
 	}
 
 	return nil, false, fmt.Errorf("failed to resolve composite schema for %s and %s", reader.Type(), writer.Type())
 }
 
-func (c *SchemaCompatibility) resolveRecord(reader, writer Schema) (Schema, bool, error) {
-	w := writer.(*RecordSchema)
-	r := reader.(*RecordSchema)
+func (c *resolver) resolveRecord(r, w *RecordSchema) (Schema, bool, error) {
+	pair := recordPair{reader: r, writer: w}
+	if record, ok := c.records[pair]; ok {
+		return NewRefSchema(record), record.writerFingerprint != nil, nil
+	}
+
+	// References from inside the record find it before its fields are known, so it counts as resolved until then.
+	record, err := NewRecordSchema(r.Name(), r.Namespace(), nil,
+		WithAliases(r.Aliases()),
+		withWriterFingerprint(w.Fingerprint()),
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	c.records[pair] = record
+	c.pairs = append(c.pairs, pair)
 
 	fields := make([]*Field, 0)
 	seen := make(map[string]struct{})
@@ -464,11 +531,11 @@ func (c *SchemaCompatibility) resolveRecord(reader, writer Schema) (Schema, bool
 		resolved = true
 	}
 
-	schema, err := NewRecordSchema(r.Name(), r.Namespace(), fields,
-		WithAliases(r.Aliases()),
-		withWriterFingerprintIfResolved(writer.Fingerprint(), resolved),
-	)
-	return schema, resolved, err
+	record.fields = fields
+	if !resolved {
+		record.writerFingerprint = nil
+	}
+	return record, resolved, nil
 }
 
 func isNative(typ Type) bool {

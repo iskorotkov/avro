@@ -1,10 +1,12 @@
 package avro_test
 
 import (
+	"fmt"
 	"math/big"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -296,6 +298,131 @@ func TestSchemaCompatibility_CompatibleUsesCacheWithError(t *testing.T) {
 	err := sc.Compatible(r, w)
 
 	assert.Error(t, err)
+}
+
+func TestSchemaCompatibility_CompatibleKeepsNoVerdictOfAFailedCheck(t *testing.T) {
+	const list = `{"type":"record","name":"List","fields":[{"name":"next","type":["null","List"]}%s]}`
+	missing := fmt.Sprintf(list, `,{"name":"v","type":"int"}`)
+	complete := fmt.Sprintf(list, "")
+	branches := `[
+		{"type":"record","name":"A","aliases":["W"],"fields":[{"name":"in","type":{"type":"record","name":"In","fields":[{"name":"back","type":{"type":"array","items":"A"}}]}},{"name":"v","type":"int"}]},
+		{"type":"record","name":"B","aliases":["W"],"fields":[{"name":"in","type":"In"}]}
+	]`
+	writer := `{"type":"record","name":"W","fields":[{"name":"in","type":{"type":"record","name":"In","fields":[{"name":"back","type":{"type":"array","items":"W"}}]}}]}`
+
+	tests := []struct {
+		name   string
+		reader string
+		writer string
+		// inner returns the schema to check after the whole one.
+		inner func(avro.Schema) avro.Schema
+	}{
+		{
+			name:   "in a later check",
+			reader: missing,
+			writer: complete,
+			inner:  func(s avro.Schema) avro.Schema { return s.(*avro.RecordSchema).Fields()[0].Type() },
+		},
+		{
+			name:   "for the next branch of a union",
+			reader: branches,
+			writer: writer,
+			inner:  func(s avro.Schema) avro.Schema { return s },
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r, err := avro.ParseWithCache(test.reader, "", &avro.SchemaCache{})
+			require.NoError(t, err)
+			w, err := avro.ParseWithCache(test.writer, "", &avro.SchemaCache{})
+			require.NoError(t, err)
+			sc := avro.NewSchemaCompatibility()
+
+			require.Error(t, sc.Compatible(r, w))
+			assert.Error(t, sc.Compatible(test.inner(r), test.inner(w)))
+		})
+	}
+}
+
+func TestSchemaCompatibility_CompatibleTellsApartDefaultsAndAliases(t *testing.T) {
+	const (
+		record = `{"type":"record","name":"R","fields":[{"name":"a","type":"int"}%s]}`
+		nested = `{"type":"record","name":"R","fields":[{"name":"a","type":%s}]}`
+	)
+
+	tests := []struct {
+		name       string
+		compatible string
+		reader     string
+		writer     string
+	}{
+		{
+			name:       "field default",
+			compatible: fmt.Sprintf(record, `,{"name":"b","type":"int","default":1}`),
+			reader:     fmt.Sprintf(record, `,{"name":"b","type":"int"}`),
+			writer:     fmt.Sprintf(record, ""),
+		},
+		{
+			name:       "enum default",
+			compatible: `{"type":"enum","name":"E","symbols":["A"],"default":"A"}`,
+			reader:     `{"type":"enum","name":"E","symbols":["A"]}`,
+			writer:     `{"type":"enum","name":"E","symbols":["A","B"]}`,
+		},
+		{
+			name:       "record alias",
+			compatible: `{"type":"record","name":"R","aliases":["W"],"fields":[]}`,
+			reader:     `{"type":"record","name":"R","fields":[]}`,
+			writer:     `{"type":"record","name":"W","fields":[]}`,
+		},
+		{
+			name:       "nested fixed alias",
+			compatible: fmt.Sprintf(nested, `{"type":"fixed","name":"F","aliases":["W"],"size":1}`),
+			reader:     fmt.Sprintf(nested, `{"type":"fixed","name":"F","size":1}`),
+			writer:     fmt.Sprintf(nested, `{"type":"fixed","name":"W","size":1}`),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			parse := func(schema string) avro.Schema {
+				s, err := avro.ParseWithCache(schema, "", &avro.SchemaCache{})
+				require.NoError(t, err)
+				return s
+			}
+			w := parse(test.writer)
+			sc := avro.NewSchemaCompatibility()
+
+			require.NoError(t, sc.Compatible(parse(test.compatible), w))
+			assert.Error(t, sc.Compatible(parse(test.reader), w))
+		})
+	}
+}
+
+func TestSchemaCompatibility_CompatibleConcurrently(t *testing.T) {
+	const checkers, callers = 50, 8
+	schemaOf := func(last string) avro.Schema {
+		fields := make([]string, 300)
+		for i := range fields {
+			fields[i] = fmt.Sprintf(`{"name":"f%d","type":{"type":"fixed","name":"F%d","size":1}}`, i, i)
+		}
+		return avro.MustParse(`{"type":"record","name":"CompatibleConcurrently","fields":[` + strings.Join(fields, ",") + `,{"name":"last","type":"` + last + `"}]}`)
+	}
+	r, w := schemaOf("int"), schemaOf("string")
+
+	for range checkers {
+		sc := avro.NewSchemaCompatibility()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range callers {
+			wg.Go(func() {
+				<-start
+				assert.Error(t, sc.Compatible(r, w))
+			})
+		}
+		close(start)
+		wg.Wait()
+	}
 }
 
 func TestSchemaCompatibility_Resolve(t *testing.T) {
@@ -874,6 +1001,52 @@ func TestSchemaCompatibility_Resolve(t *testing.T) {
 				"b": time.UnixMicro(1725616800000000).UTC(), // 2024-09-06 10:00:00
 			},
 		},
+		{
+			name:   "Recursive Record Same Schema",
+			reader: `{"type":"record","name":"n.List","fields":[{"name":"v","type":"int"},{"name":"next","type":["null","List"]}]}`,
+			writer: `{"type":"record","name":"n.List","fields":[{"name":"v","type":"int"},{"name":"next","type":["null","List"]}]}`,
+			value:  map[string]any{"v": 1, "next": map[string]any{"n.List": map[string]any{"v": 2, "next": nil}}},
+			want:   map[string]any{"v": 1, "next": map[string]any{"n.List": map[string]any{"v": 2, "next": nil}}},
+		},
+		{
+			name: "Recursive Record Through Array With Alias, Default And Dropped Field",
+			reader: `{"type":"record","name":"n.Node","aliases":["n.Tree"],"fields":[
+				{"name":"id","aliases":["v"],"type":"long"},
+				{"name":"label","type":"string","default":"none"},
+				{"name":"kids","type":{"type":"array","items":"Node"}}
+			]}`,
+			writer: `{"type":"record","name":"n.Tree","fields":[
+				{"name":"v","type":"int"},
+				{"name":"kids","type":{"type":"array","items":"Tree"}},
+				{"name":"old","type":"string"}
+			]}`,
+			value: map[string]any{"v": 1, "old": "x", "kids": []any{map[string]any{"v": 2, "old": "y", "kids": []any{}}}},
+			want: map[string]any{"id": int64(1), "label": "none", "kids": []any{
+				map[string]any{"id": int64(2), "label": "none", "kids": []any{}},
+			}},
+		},
+		{
+			name:   "Recursive Record Through Map",
+			reader: `{"type":"record","name":"n.Dir","fields":[{"name":"size","type":"long"},{"name":"dirs","type":{"type":"map","values":"Dir"}}]}`,
+			writer: `{"type":"record","name":"n.Dir","fields":[{"name":"dirs","type":{"type":"map","values":"Dir"}},{"name":"size","type":"int"}]}`,
+			value:  map[string]any{"size": 3, "dirs": map[string]any{"a": map[string]any{"size": 1, "dirs": map[string]any{}}}},
+			want:   map[string]any{"size": int64(3), "dirs": map[string]any{"a": map[string]any{"size": int64(1), "dirs": map[string]any{}}}},
+		},
+		{
+			name: "Mutually Recursive Records",
+			reader: `{"type":"record","name":"n.A","fields":[{"name":"b","type":["null",
+				{"type":"record","name":"B","fields":[{"name":"n","type":"long"},{"name":"a","type":["null","A"]}]}
+			]}]}`,
+			writer: `{"type":"record","name":"n.A","fields":[{"name":"b","type":["null",
+				{"type":"record","name":"B","fields":[{"name":"n","type":"int"},{"name":"a","type":["null","A"]}]}
+			]}]}`,
+			value: map[string]any{"b": map[string]any{"n.B": map[string]any{"n": 1, "a": map[string]any{"n.A": map[string]any{
+				"b": map[string]any{"n.B": map[string]any{"n": 2, "a": nil}},
+			}}}}},
+			want: map[string]any{"b": map[string]any{"n.B": map[string]any{"n": int64(1), "a": map[string]any{"n.A": map[string]any{
+				"b": map[string]any{"n.B": map[string]any{"n": int64(2), "a": nil}},
+			}}}}},
+		},
 	}
 
 	for _, test := range tests {
@@ -899,6 +1072,104 @@ func TestSchemaCompatibility_Resolve(t *testing.T) {
 			assert.Equal(t, test.want, result)
 		})
 	}
+}
+
+func TestSchemaCompatibility_ResolveSharedRecordsOnce(t *testing.T) {
+	const levels = 40
+	schemaOf := func(leaf string) avro.Schema {
+		schema := leaf
+		for i := range levels {
+			schema = fmt.Sprintf(`{"type":"record","name":"L%d","fields":[{"name":"a","type":%s},{"name":"b","type":["null","L%d"]}]}`, i+1, schema, i)
+		}
+		parsed, err := avro.ParseWithCache(schema, "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return parsed
+	}
+	reader := schemaOf(`{"type":"record","name":"L0","fields":[{"name":"n","type":"long"}]}`)
+	writer := schemaOf(`{"type":"record","name":"L0","fields":[{"name":"n","type":"int"}]}`)
+
+	got, err := avro.NewSchemaCompatibility().Resolve(reader, writer)
+
+	require.NoError(t, err)
+	assert.Equal(t, levels, strings.Count(got.String(), `"null"`))
+}
+
+func TestSchemaCompatibility_ResolveKeepsIdentityOfUnchangedRecords(t *testing.T) {
+	schema := avro.MustParse(`{"type":"record","name":"Unchanged","fields":[{"name":"v","type":"int"}]}`)
+
+	got, err := avro.NewSchemaCompatibility().Resolve(schema, schema)
+
+	require.NoError(t, err)
+	assert.Equal(t, schema.CacheFingerprint(), got.CacheFingerprint())
+}
+
+func TestSchemaCompatibility_ResolveRecursiveErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		reader  string
+		writer  string
+		wantErr string
+	}{
+		{
+			name:    "incompatible field after the recursion",
+			reader:  `{"type":"record","name":"List","fields":[{"name":"next","type":["null","List"]},{"name":"in","type":{"type":"record","name":"In","fields":[{"name":"v","type":"int"}]}}]}`,
+			writer:  `{"type":"record","name":"List","fields":[{"name":"next","type":["null","List"]},{"name":"in","type":{"type":"record","name":"In","fields":[{"name":"v","type":"string"}]}}]}`,
+			wantErr: "reader schema int not compatible with writer schema string",
+		},
+		{
+			name: "record that refers to a union branch that does not resolve",
+			reader: `[
+				{"type":"record","name":"A","aliases":["W"],"fields":[
+					{"name":"s","type":{"type":"record","name":"S","fields":[{"name":"back","type":["null","A"]}]}},
+					{"name":"n","type":"long"}
+				]},
+				{"type":"record","name":"B","aliases":["W"],"fields":[{"name":"s","type":"S"},{"name":"n","type":["int","long"]}]}
+			]`,
+			writer: `{"type":"record","name":"W","fields":[
+				{"name":"s","type":{"type":"record","name":"S","fields":[{"name":"back","type":["null","W"]}]}},
+				{"name":"n","type":["int","long"]}
+			]}`,
+			wantErr: "reader union lacking writer schema record",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r, err := avro.ParseWithCache(test.reader, "", &avro.SchemaCache{})
+			require.NoError(t, err)
+			w, err := avro.ParseWithCache(test.writer, "", &avro.SchemaCache{})
+			require.NoError(t, err)
+
+			_, err = avro.NewSchemaCompatibility().Resolve(r, w)
+
+			assert.ErrorContains(t, err, test.wantErr)
+		})
+	}
+}
+
+func TestSchemaCompatibility_ResolveRecursiveConcurrently(t *testing.T) {
+	type list struct {
+		V    int64  `avro:"v"`
+		Tag  string `avro:"tag"`
+		Next *list  `avro:"next"`
+	}
+	r := avro.MustParse(`{"type":"record","name":"ConcurrentList","fields":[{"name":"v","type":"long"},{"name":"tag","type":"string","default":"new"},{"name":"next","type":["null","ConcurrentList"]}]}`)
+	w := avro.MustParse(`{"type":"record","name":"ConcurrentList","fields":[{"name":"v","type":"int"},{"name":"next","type":["null","ConcurrentList"]}]}`)
+	sc := avro.NewSchemaCompatibility()
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			sch, err := sc.Resolve(r, w)
+			if !assert.NoError(t, err) {
+				return
+			}
+			var got list
+			assert.NoError(t, avro.Unmarshal(sch, []byte{0x02, 0x02, 0x04, 0x00}, &got))
+			assert.Equal(t, list{V: 1, Tag: "new", Next: &list{V: 2, Tag: "new"}}, got)
+		})
+	}
+	wg.Wait()
 }
 
 func TestSchemaCompatibility_ResolveWithRefs(t *testing.T) {
@@ -1266,4 +1537,46 @@ type textCopy string
 func (c *textCopy) UnmarshalText(b []byte) error {
 	*c = textCopy(b)
 	return nil
+}
+
+func TestSchemaCompatibility_ResolveNestedRecordOfSeveralWriters(t *testing.T) {
+	defer ConfigTeardown()
+
+	type nested struct {
+		A float64 `avro:"a"`
+		B float64 `avro:"b"`
+	}
+	type inner struct {
+		N nested `avro:"n"`
+	}
+	type record struct {
+		First  nested `avro:"first"`
+		Second any    `avro:"second"`
+	}
+	const schema = `{"type":"record","name":"R","fields":[
+		{"name":"first","type":{"type":"record","name":"N","fields":[{"name":"a","type":%q},{"name":"b","type":%q}]}},
+		{"name":"second","type":{"type":"record","name":"I","fields":[{"name":"n","type":"N"}]}}]}`
+	parse := func(a, b string) avro.Schema {
+		s, err := avro.ParseWithCache(fmt.Sprintf(schema, a, b), "", &avro.SchemaCache{})
+		require.NoError(t, err)
+		return s
+	}
+
+	for _, writer := range []struct {
+		schema avro.Schema
+		value  map[string]any
+	}{
+		{schema: parse("int", "double"), value: map[string]any{"a": 1, "b": 2.0}},
+		{schema: parse("double", "int"), value: map[string]any{"a": 1.0, "b": 2}},
+	} {
+		data, err := avro.Marshal(writer.schema, map[string]any{"first": writer.value, "second": map[string]any{"n": writer.value}})
+		require.NoError(t, err)
+		resolved, err := avro.NewSchemaCompatibility().Resolve(parse("double", "double"), writer.schema)
+		require.NoError(t, err)
+
+		got := record{Second: &inner{}}
+		require.NoError(t, avro.Unmarshal(resolved, data, &got))
+		want := nested{A: 1, B: 2}
+		assert.Equal(t, record{First: want, Second: &inner{N: want}}, got)
+	}
 }
