@@ -282,6 +282,7 @@ type Generator struct {
 	thirdPartyImports []string
 	typedefs          []typedef
 	typeenums         []typeenum
+	typeunions        []typeunion
 	nameCaser         *strcase.Caser
 }
 
@@ -320,6 +321,7 @@ func (g *Generator) Reset() {
 	g.thirdPartyImports = g.thirdPartyImports[:0]
 	g.typedefs = g.typedefs[:0]
 	clear(g.usedFieldTypes)
+	g.typeunions = g.typeunions[:0]
 }
 
 // Parse parses an avro schema into Go types.
@@ -468,10 +470,194 @@ func (g *Generator) resolveUnionTypes(s *avro.UnionSchema, metadata any) string 
 		}
 		types = append(types, g.generate(elem, metadata))
 	}
-	if s.Nullable() {
+
+	if s.Nullable() && len(types) == 1 {
 		return "*" + types[0]
 	}
-	return "any"
+
+	return g.resolveComplexUnion(s, metadata)
+}
+
+func (g *Generator) resolveComplexUnion(s *avro.UnionSchema, metadata any) string {
+	variants := make([]unionVariant, 0, len(s.Types()))
+	typeNames := make([]string, 0, len(s.Types()))
+
+	// First pass: collect all field names and detect collisions
+	fieldNames := make(map[string][]int) // map field name to indices in variants
+	tempVariants := make([]struct {
+		schema         avro.Schema
+		goType         string
+		schemaTypeName string
+		fieldName      string
+		pointerType    string
+	}, 0, len(s.Types()))
+
+	for _, elem := range s.Types() {
+		if _, ok := elem.(*avro.NullSchema); ok {
+			continue
+		}
+
+		goType := g.generate(elem, metadata)
+		schemaTypeName := g.getSchemaTypeName(elem)
+		fieldName, pointerType := g.makeUnionVariant(elem, schemaTypeName, goType)
+
+		idx := len(tempVariants)
+		tempVariants = append(tempVariants, struct {
+			schema         avro.Schema
+			goType         string
+			schemaTypeName string
+			fieldName      string
+			pointerType    string
+		}{elem, goType, schemaTypeName, fieldName, pointerType})
+
+		fieldNames[fieldName] = append(fieldNames[fieldName], idx)
+	}
+
+	// Second pass: disambiguate collisions and build final variants
+	for _, temp := range tempVariants {
+		fieldName := temp.fieldName
+
+		// If there's a collision, disambiguate
+		if indices := fieldNames[fieldName]; len(indices) > 1 {
+			fieldName = g.disambiguateFieldName(temp.schema, temp.fieldName)
+		}
+
+		variants = append(variants, unionVariant{
+			Name:       fieldName,
+			Type:       temp.pointerType,
+			SchemaType: temp.schemaTypeName,
+		})
+		typeNames = append(typeNames, fieldName)
+	}
+
+	if existingUnionName := g.findMatchingUnionType(variants); existingUnionName != "" {
+		return "*" + existingUnionName
+	}
+
+	unionTypeName := strings.Join(typeNames, "") + "Union"
+
+	// If the name conflicts with an existing union (with different variants),
+	// disambiguate by adding a numeric suffix
+	if g.hasUnionType(unionTypeName) {
+		suffix := 2
+		for g.hasUnionType(fmt.Sprintf("%s%d", unionTypeName, suffix)) {
+			suffix++
+		}
+		unionTypeName = fmt.Sprintf("%s%d", unionTypeName, suffix)
+	}
+
+	g.typeunions = append(g.typeunions, newTypeUnion(unionTypeName, variants, s.Nullable()))
+
+	return "*" + unionTypeName
+}
+
+// makeUnionVariant creates a union variant field name and ensures the type is a pointer.
+// It returns the field name (based on schema type) and the pointer type.
+// All union fields must be pointers to detect which variant is set via nil-check.
+func (g *Generator) makeUnionVariant(schema avro.Schema, schemaTypeName, goType string) (fieldName, pointerType string) {
+	// For named types (record, enum), use the full name if FullName is enabled
+	// For other types (array, map, primitives), use schema type name to avoid invalid Go identifiers
+	switch s := schema.(type) {
+	case *avro.RecordSchema:
+		if g.fullName {
+			fieldName = g.nameCaser.ToPascal(s.FullName())
+		} else {
+			fieldName = g.nameCaser.ToPascal(s.Name())
+		}
+	case *avro.EnumSchema:
+		if g.fullName {
+			fieldName = g.nameCaser.ToPascal(s.FullName())
+		} else {
+			fieldName = g.nameCaser.ToPascal(s.Name())
+		}
+	case *avro.RefSchema:
+		// Recurse to get the actual schema
+		return g.makeUnionVariant(s.Schema(), schemaTypeName, goType)
+	default:
+		// Use schema type name for field name (e.g., "array" → "Array", not "[]string")
+		fieldName = g.nameCaser.ToPascal(schemaTypeName)
+	}
+
+	// Ensure the type is a pointer for nil-checking
+	if strings.HasPrefix(goType, "*") {
+		pointerType = goType
+	} else {
+		pointerType = "*" + goType
+	}
+
+	return fieldName, pointerType
+}
+
+// disambiguateFieldName adds a suffix to a field name to avoid collisions.
+// For named types (records, enums), it appends "Type".
+// For primitives, arrays, and maps, it appends "Value".
+func (g *Generator) disambiguateFieldName(schema avro.Schema, fieldName string) string {
+	switch s := schema.(type) {
+	case *avro.RecordSchema, *avro.EnumSchema, *avro.FixedSchema:
+		// Named types get "Type" suffix
+		return fieldName + "Type"
+	case *avro.RefSchema:
+		// RefSchema wraps another schema, recurse to get the actual type
+		return g.disambiguateFieldName(s.Schema(), fieldName)
+	default:
+		// Primitives, arrays, and maps get "Value" suffix
+		return fieldName + "Value"
+	}
+}
+
+func (g *Generator) getSchemaTypeName(schema avro.Schema) string {
+	switch s := schema.(type) {
+	case *avro.RecordSchema:
+		return s.Name()
+	case *avro.EnumSchema:
+		return s.Name()
+	case *avro.FixedSchema:
+		return s.Name()
+	case *avro.PrimitiveSchema:
+		return string(s.Type())
+	case *avro.ArraySchema:
+		return "array"
+	case *avro.MapSchema:
+		return "map"
+	case *avro.RefSchema:
+		return g.getSchemaTypeName(s.Schema())
+	default:
+		return "unknown"
+	}
+}
+
+func (g *Generator) hasUnionType(name string) bool {
+	for _, union := range g.typeunions {
+		if union.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// findMatchingUnionType finds a union type with matching variants.
+// Returns the union name if found, empty string otherwise.
+func (g *Generator) findMatchingUnionType(variants []unionVariant) string {
+	for _, union := range g.typeunions {
+		if g.variantsMatch(union.Variants, variants) {
+			return union.Name
+		}
+	}
+	return ""
+}
+
+// variantsMatch checks if two variant lists are equivalent.
+// Variants match if they have the same types in the same order.
+func (g *Generator) variantsMatch(a, b []unionVariant) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Type != b[i].Type {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *Generator) resolveLogicalSchema(logicalType avro.LogicalType) string {
@@ -558,6 +744,10 @@ func (g *Generator) Write(w io.Writer) error {
 		return err
 	}
 
+	if len(g.typeunions) > 0 {
+		g.addImport("errors")
+	}
+
 	data := struct {
 		WithEncoders      bool
 		PackageName       string
@@ -567,6 +757,7 @@ func (g *Generator) Write(w io.Writer) error {
 		Typedefs          []typedef
 		Metadata          any
 		Typeenums         []typeenum
+		Typeunions        []typeunion
 	}{
 		WithEncoders: g.encoders,
 		PackageName:  g.pkg,
@@ -575,6 +766,7 @@ func (g *Generator) Write(w io.Writer) error {
 		Typedefs:     g.typedefs,
 		Metadata:     g.metadata,
 		Typeenums:    g.typeenums,
+		Typeunions:   g.typeunions,
 	}
 	return parsed.Execute(w, data)
 }
@@ -617,5 +809,25 @@ func newTypeEnum(name string, symbols []string) typeenum {
 	return typeenum{
 		Name:    name,
 		Symbols: symbols,
+	}
+}
+
+type typeunion struct {
+	Name     string
+	Variants []unionVariant
+	Nullable bool
+}
+
+type unionVariant struct {
+	Name       string // Field name in the union struct
+	Type       string // Go type
+	SchemaType string // Avro schema type name for switching
+}
+
+func newTypeUnion(name string, variants []unionVariant, nullable bool) typeunion {
+	return typeunion{
+		Name:     name,
+		Variants: variants,
+		Nullable: nullable,
 	}
 }

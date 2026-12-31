@@ -1,0 +1,185 @@
+{
+  "type": "record",
+  "name": "ComplexUnionTest",
+  "namespace": "test.unions",
+  "doc": "Test record with various complex union types",
+  "fields": [
+    {
+      "name": "simpleUnion",
+      "doc": "Union of two different record types",
+      "type": [
+        {
+          "type": "record",
+          "name": "EmailContact",
+          "fields": [
+            {
+              "name": "email",
+              "type": "string"
+            },
+            {
+              "name": "verified",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "PhoneContact",
+          "fields": [
+            {
+              "name": "phoneNumber",
+              "type": "string"
+            },
+            {
+              "name": "countryCode",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nullableComplexUnion",
+      "doc": "Nullable union with multiple record types",
+      "type": [
+        "null",
+        {
+          "type": "record",
+          "name": "Address",
+          "fields": [
+            {
+              "name": "street",
+              "type": "string"
+            },
+            {
+              "name": "city",
+              "type": "string"
+            },
+            {
+              "name": "zipCode",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "Coordinates",
+          "fields": [
+            {
+              "name": "latitude",
+              "type": "double"
+            },
+            {
+              "name": "longitude",
+              "type": "double"
+            }
+          ]
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "mixedUnion",
+      "doc": "Union mixing primitives and records",
+      "type": [
+        "string",
+        "int",
+        {
+          "type": "record",
+          "name": "CustomData",
+          "fields": [
+            {
+              "name": "key",
+              "type": "string"
+            },
+            {
+              "name": "value",
+              "type": "bytes"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nestedRecordUnion",
+      "doc": "Union with records containing nested structures",
+      "type": [
+        {
+          "type": "record",
+          "name": "UserProfile",
+          "fields": [
+            {
+              "name": "username",
+              "type": "string"
+            },
+            {
+              "name": "preferences",
+              "type": {
+                "type": "map",
+                "values": "string"
+              }
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "GuestProfile",
+          "fields": [
+            {
+              "name": "sessionId",
+              "type": "string"
+            },
+            {
+              "name": "ipAddress",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "threeWayUnion",
+      "doc": "Union of three different record types",
+      "type": [
+        {
+          "type": "record",
+          "name": "CreditCard",
+          "fields": [
+            {
+              "name": "cardNumber",
+              "type": "string"
+            },
+            {
+              "name": "expiryDate",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "BankTransfer",
+          "fields": [
+            {
+              "name": "accountNumber",
+              "type": "string"
+            },
+            {
+              "name": "routingNumber",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "PayPal",
+          "fields": [
+            {
+              "name": "email",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

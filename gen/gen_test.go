@@ -644,6 +644,31 @@ func TestGenerator(t *testing.T) {
 	assert.Equal(t, string(want), string(formatted))
 }
 
+func TestStruct_ComplexUnionTypes(t *testing.T) {
+	schema, err := os.ReadFile("testdata/complex_unions.avsc")
+	require.NoError(t, err)
+
+	gc := gen.Config{PackageName: "test_unions"}
+	file, _ := generate(t, string(schema), gc)
+
+	if *update {
+		err = os.WriteFile("testdata/complex_unions.go", file, 0o600)
+		require.NoError(t, err)
+	}
+
+	want, err := os.ReadFile("testdata/complex_unions.go")
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(file))
+
+	// Verify the generated code contains union types and methods
+	generated := string(file)
+	assert.Contains(t, generated, "type EmailContactPhoneContactUnion struct", "Should generate union type")
+	assert.Contains(t, generated, "func (u *EmailContactPhoneContactUnion) ToAny() (any, error)", "Should generate ToAny method")
+	assert.Contains(t, generated, "func (u *EmailContactPhoneContactUnion) FromAny(v any) error", "Should generate FromAny method")
+	assert.Contains(t, generated, "type StringIntCustomDataUnion struct", "Should generate mixed union type")
+	assert.Contains(t, generated, "type CreditCardBankTransferPayPalUnion struct", "Should generate three-way union")
+}
+
 func TestGenerator_CustomTemplateWithMetadata(t *testing.T) {
 	unionSchema, err := avro.ParseFiles("testdata/uniontype.avsc")
 	require.NoError(t, err)
@@ -682,6 +707,165 @@ package {{ .PackageName }}
 	want, err := os.ReadFile("testdata/golden_metadata.go")
 	require.NoError(t, err)
 	assert.Equal(t, string(want), string(formatted))
+}
+
+func TestStruct_UnionStrictTypesAcceptsInt(t *testing.T) {
+	// The UnionConverter decoder decodes the union into any first, which turns an Avro int
+	// into a Go int. With strict types the variant is *int32, so FromAny must accept int too.
+	schema := `{
+  "type": "record",
+  "name": "Test",
+  "fields": [{"name": "value", "type": ["string", "int"]}]
+}`
+
+	gc := gen.Config{PackageName: "test", StrictTypes: true}
+	_, lines := generate(t, schema, gc)
+
+	assert.Contains(t, lines, "Int *int32")
+	assert.Contains(t, lines, "case int32:")
+	assert.Contains(t, lines, "case int:")
+	assert.Contains(t, lines, "x := int32(val)")
+}
+
+func TestStruct_UnionStructCollisions(t *testing.T) {
+	// Test case where two different union types would generate the same name
+	// but have different actual types (String record vs string primitive)
+	schema := `{
+  "type": "record",
+  "name": "Test",
+  "fields": [
+    {
+      "name": "field1",
+      "type": [
+        {
+          "type": "record",
+          "name": "String",
+          "fields": [{"name": "text", "type": "string"}]
+        },
+        "int"
+      ]
+    },
+    {
+      "name": "field2",
+      "type": ["string", "int"]
+    }
+  ]
+}`
+
+	gc := gen.Config{PackageName: "test"}
+	file, lines := generate(t, schema, gc)
+
+	generated := string(file)
+
+	// Verify that two different union types are generated
+	assert.Contains(t, lines, "type StringIntUnion struct {", "Should generate first union type")
+	assert.Contains(t, lines, "type StringIntUnion2 struct {", "Should generate second union type with disambiguated name")
+
+	// Verify first union (record + int) has the correct field types
+	assert.Regexp(t, `type StringIntUnion struct \{[^}]*String \*String`, generated, "First union should have String record type")
+	assert.Regexp(t, `type StringIntUnion struct \{[^}]*Int\s+\*int`, generated, "First union should have int type")
+
+	// Verify second union (primitive + int) has the correct field types
+	assert.Regexp(t, `type StringIntUnion2 struct \{[^}]*String \*string`, generated, "Second union should have primitive string type")
+	assert.Regexp(t, `type StringIntUnion2 struct \{[^}]*Int\s+\*int`, generated, "Second union should have int type")
+
+	// Verify fields use the correct union types
+	assert.Contains(t, generated, "Field1 *StringIntUnion", "field1 should use StringIntUnion")
+	assert.Contains(t, generated, "Field2 *StringIntUnion2", "field2 should use StringIntUnion2")
+}
+
+func TestStruct_UnionNameCollisions(t *testing.T) {
+	schema, err := os.ReadFile("testdata/union_name_collision.avsc")
+	require.NoError(t, err)
+
+	gc := gen.Config{PackageName: "test_collisions"}
+	file, lines := generate(t, string(schema), gc)
+
+	if *update {
+		err = os.WriteFile("testdata/union_name_collision.go", file, 0o600)
+		require.NoError(t, err)
+	}
+
+	want, err := os.ReadFile("testdata/union_name_collision.go")
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(file))
+
+	// Verify the generated code handles name collisions properly
+	generated := string(file)
+
+	// Check that union types are generated with disambiguated names
+	assert.Contains(t, lines, "type StringValueStringTypeUnion struct {", "Should generate union type with disambiguated names")
+	assert.Contains(t, lines, "type IntValueIntTypeUnion struct {", "Should generate union type with disambiguated names")
+	assert.Contains(t, lines, "type BooleanValueBooleanTypeUnion struct {", "Should generate union type with disambiguated names")
+	assert.Contains(t, lines, "type ArrayValueArrayTypeUnion struct {", "Should generate union type with disambiguated names")
+	assert.Contains(t, lines, "type MapValueMapTypeUnion struct {", "Should generate union type with disambiguated names")
+
+	// Verify that the fields are disambiguated properly
+	assert.Contains(t, generated, "StringValue", "Primitive should use 'Value' suffix")
+	assert.Contains(t, generated, "StringType", "Record should use 'Type' suffix")
+	assert.Contains(t, generated, "IntValue", "Primitive should use 'Value' suffix")
+	assert.Contains(t, generated, "IntType", "Record should use 'Type' suffix")
+	assert.Contains(t, generated, "ArrayValue", "Array should use 'Value' suffix")
+	assert.Contains(t, generated, "ArrayType", "Record should use 'Type' suffix")
+	assert.Contains(t, generated, "MapValue", "Map should use 'Value' suffix")
+	assert.Contains(t, generated, "MapType", "Record should use 'Type' suffix")
+
+	// Verify that the generated code compiles and has proper structure
+	assert.Contains(t, generated, "func (u *StringValueStringTypeUnion) ToAny() (any, error)", "Should generate ToAny method")
+	assert.Contains(t, generated, "func (u *StringValueStringTypeUnion) FromAny(v any) error", "Should generate FromAny method")
+
+	// Verify no duplicate field names exist in union structs
+	// This is critical - duplicate field names will cause compilation errors
+	verifyNoDuplicateFields(t, generated, "StringValueStringTypeUnion")
+	verifyNoDuplicateFields(t, generated, "IntValueIntTypeUnion")
+	verifyNoDuplicateFields(t, generated, "BooleanValueBooleanTypeUnion")
+	verifyNoDuplicateFields(t, generated, "ArrayValueArrayTypeUnion")
+	verifyNoDuplicateFields(t, generated, "MapValueMapTypeUnion")
+}
+
+// verifyNoDuplicateFields checks that a union struct doesn't have duplicate field names
+func verifyNoDuplicateFields(t *testing.T, generated, unionTypeName string) {
+	t.Helper()
+
+	// Find the struct definition
+	structStart := strings.Index(generated, "type "+unionTypeName+" struct {")
+	if structStart == -1 {
+		t.Fatalf("Could not find struct definition for %s", unionTypeName)
+	}
+
+	// Find the closing brace
+	structEnd := strings.Index(generated[structStart:], "\n}")
+	if structEnd == -1 {
+		t.Fatalf("Could not find end of struct definition for %s", unionTypeName)
+	}
+
+	structDef := generated[structStart : structStart+structEnd]
+	lines := strings.Split(structDef, "\n")
+
+	// Extract field names
+	fieldNames := make(map[string]int)
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "type ") || strings.HasPrefix(line, "//") {
+			continue
+		}
+
+		// Parse field name (first word before space or tab)
+		parts := strings.Fields(line)
+		if len(parts) >= 2 {
+			fieldName := parts[0]
+			if _, exists := fieldNames[fieldName]; exists {
+				t.Errorf("Duplicate field name '%s' found in %s (line %d). Field names must be unique!",
+					fieldName, unionTypeName, i+1)
+			}
+			fieldNames[fieldName]++
+		}
+	}
+
+	// Ensure we found at least 2 fields (for a union)
+	if len(fieldNames) < 2 {
+		t.Errorf("Expected at least 2 fields in %s, but found %d", unionTypeName, len(fieldNames))
+	}
 }
 
 // generate is a utility to run the generation and return the result as a tuple

@@ -19,9 +19,49 @@ type {{ $t.Name }} string
 const (
 	{{- range .Symbols }}
 	{{ printf "%s%s" $t.Name . | upperCamel }} {{ $t.Name }} = "{{ . }}"
-	{{- end }} 
+	{{- end }}
 )
-{{- end }} 
+{{- end }}
+
+{{- range .Typeunions }}
+{{- $u := . }}
+// {{ $u.Name }} is a generated union type.
+type {{ $u.Name }} struct {
+	{{- range .Variants }}
+	{{ .Name }} {{ .Type }}
+	{{- end }}
+}
+
+// ToAny converts the union to the value stored in the union.
+func (u *{{ $u.Name }}) ToAny() (any, error) {
+	{{- range .Variants }}
+	if u.{{ .Name }} != nil {
+		return u.{{ .Name }}, nil
+	}
+	{{- end }}
+	return nil, errors.New("no value set in union {{ $u.Name }}")
+}
+
+// FromAny sets the union to the value passed in.
+func (u *{{ $u.Name }}) FromAny(v any) error {
+	switch val := v.(type) {
+	{{- range .Variants }}
+	case {{ replace .Type "*" "" 1 }}:
+		u.{{ .Name }} = &val
+		return nil
+	{{- if eq .Type "*int32" }}
+	case int:
+		// The union decoder decodes an Avro int into a Go int.
+		x := int32(val)
+		u.{{ .Name }} = &x
+		return nil
+	{{- end }}
+	{{- end }}
+	default:
+		return errors.New("invalid type for union {{ $u.Name }}")
+	}
+}
+{{- end }}
 
 {{- range .Typedefs }}
 	{{- if len .Doc }}
